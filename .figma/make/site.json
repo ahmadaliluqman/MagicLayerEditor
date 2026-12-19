@@ -1,1 +1,10 @@
-{}
+{
+  "description": "Turn posters and photos into editable designs by changing text, colors, logos, backgrounds, and individual elements while preserving the original look.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
