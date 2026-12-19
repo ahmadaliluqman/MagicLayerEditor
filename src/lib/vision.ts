@@ -83,10 +83,10 @@ export function erode(mask: Uint8Array, w: number, h: number, r: number): Uint8A
   return d
 }
 
-type CompStats = { area: number; minx: number; miny: number; maxx: number; maxy: number; edges: number }
+export type CompStats = { area: number; minx: number; miny: number; maxx: number; maxy: number; edges: number }
 
 /** Flood-fill connected component labelling. `same(i, j)` decides connectivity. */
-function components(w: number, h: number, active: (i: number) => boolean, same: (i: number, j: number) => boolean, conn8: boolean) {
+export function components(w: number, h: number, active: (i: number) => boolean, same: (i: number, j: number) => boolean, conn8: boolean) {
   const ids = new Int32Array(w * h).fill(-1)
   const stats: CompStats[] = []
   const stack = new Int32Array(w * h)
@@ -129,11 +129,11 @@ function components(w: number, h: number, active: (i: number) => boolean, same: 
   return { ids, stats }
 }
 
-const bitCount = (n: number) => ((n & 1) + ((n >> 1) & 1) + ((n >> 2) & 1) + ((n >> 3) & 1))
+export const bitCount = (n: number) => ((n & 1) + ((n >> 1) & 1) + ((n >> 2) & 1) + ((n >> 3) & 1))
 
 /* ------------------------------------------------------ k-means quantizer */
 
-function kmeans(data: Uint8ClampedArray, n: number, K: number) {
+export function kmeans(data: Uint8ClampedArray, n: number, K: number) {
   const sampleCount = Math.min(n, 6000)
   const samples: number[] = []
   for (let i = 0; i < sampleCount; i++) samples.push(Math.floor((i / sampleCount) * n))
@@ -195,7 +195,7 @@ function kmeans(data: Uint8ClampedArray, n: number, K: number) {
   return { labels, centers }
 }
 
-function modeFilter(labels: Uint8Array, w: number, h: number) {
+export function modeFilter(labels: Uint8Array, w: number, h: number) {
   const out = new Uint8Array(labels.length)
   const counts = new Uint8Array(32)
   for (let y = 0; y < h; y++)
@@ -311,8 +311,10 @@ export function inpaint(r: Raster, hole: Uint8Array): Raster {
     weight[i] = hole[i] ? 0 : 1
   }
   const filled = pushPull(color, weight, w, h)
-  const holeIdx: number[] = []
-  for (let i = 0; i < n; i++) if (hole[i]) holeIdx.push(i)
+  let holeCount = 0
+  for (let i = 0; i < n; i++) if (hole[i]) holeCount++
+  const holeIdx = new Int32Array(holeCount)
+  for (let i = 0, k = 0; i < n; i++) if (hole[i]) holeIdx[k++] = i
   // Jacobi relaxation (harmonic fill) seeded with the pyramid result
   for (let it = 0; it < 30; it++) {
     for (const i of holeIdx) {
@@ -347,346 +349,6 @@ export function inpaint(r: Raster, hole: Uint8Array): Raster {
     out[i * 4 + 3] = 255
   }
   return { data: out, w, h }
-}
-
-/* --------------------------------------------------- text extraction */
-
-export type TextMatte = {
-  box: Box
-  canvas: HTMLCanvasElement
-  color: RGB
-  inkRatio: number
-  contrast: number
-  bg: RGB
-  holeIdx: number[]
-}
-
-/**
- * Two-color alpha matting for a text region: the local background is
- * modelled as a bilinear field from the four surrounding ring medians,
- * alpha is the projection of each pixel onto the background→ink axis.
- */
-export function matteText(r: Raster, box: Box): TextMatte | null {
-  const { w: W, h: H, data } = r
-  const pad = 3
-  const x0 = Math.max(0, Math.floor(box.x - pad))
-  const y0 = Math.max(0, Math.floor(box.y - pad))
-  const x1 = Math.min(W - 1, Math.ceil(box.x + box.w + pad))
-  const y1 = Math.min(H - 1, Math.ceil(box.y + box.h + pad))
-  const bw = x1 - x0 + 1
-  const bh = y1 - y0 + 1
-  if (bw < 4 || bh < 4) return null
-  const ring = 4
-  const sideMedian = (xa: number, ya: number, xb: number, yb: number): RGB => {
-    const rs: number[] = []
-    const gs: number[] = []
-    const bs: number[] = []
-    for (let y = Math.max(0, ya); y <= Math.min(H - 1, yb); y++)
-      for (let x = Math.max(0, xa); x <= Math.min(W - 1, xb); x++) {
-        const p = (y * W + x) * 4
-        rs.push(data[p]); gs.push(data[p + 1]); bs.push(data[p + 2])
-      }
-    return rs.length ? [median(rs), median(gs), median(bs)] : [NaN, NaN, NaN]
-  }
-  const sideMedian2 = (rects: number[][]): RGB => {
-    const rs: number[] = []
-    const gs: number[] = []
-    const bs: number[] = []
-    for (const [xa, ya, xb, yb] of rects)
-      for (let y = Math.max(0, ya); y <= Math.min(H - 1, yb); y++)
-        for (let x = Math.max(0, xa); x <= Math.min(W - 1, xb); x++) {
-          const p = (y * W + x) * 4
-          rs.push(data[p]); gs.push(data[p + 1]); bs.push(data[p + 2])
-        }
-    if (!rs.length) {
-      const p = (y0 * W + x0) * 4
-      return [data[p], data[p + 1], data[p + 2]]
-    }
-    return [median(rs), median(gs), median(bs)]
-  }
-  let top = sideMedian(x0, y0 - ring, x1, y0 - 1)
-  let bottom = sideMedian(x0, y1 + 1, x1, y1 + ring)
-  let left = sideMedian(x0 - ring, y0, x0 - 1, y1)
-  let right = sideMedian(x1 + 1, y0, x1 + ring, y1)
-  // global ring median, weighted by pixel count (long top/bottom bands dominate)
-  const fallback = sideMedian2([
-    [x0 - ring, y0 - ring, x1 + ring, y0 - 1],
-    [x0 - ring, y1 + 1, x1 + ring, y1 + ring],
-    [x0 - ring, y0, x0 - 1, y1],
-    [x1 + 1, y0, x1 + ring, y1],
-  ])
-  // sides that disagree strongly with the global ring (e.g. a ring that clipped a glyph) are discarded
-  const fix = (c: RGB): RGB => (Number.isNaN(c[0]) || colorDist(...c, ...fallback) > 60 ? fallback : c)
-  top = fix(top); bottom = fix(bottom); left = fix(left); right = fix(right)
-  const bgAt = (x: number, y: number, out: number[]) => {
-    const u = (x - x0) / Math.max(1, bw - 1)
-    const v = (y - y0) / Math.max(1, bh - 1)
-    for (let ch = 0; ch < 3; ch++)
-      out[ch] = 0.5 * (top[ch] * (1 - v) + bottom[ch] * v) + 0.5 * (left[ch] * (1 - u) + right[ch] * u)
-  }
-  const bg = [0, 0, 0]
-  const dists = new Float32Array(bw * bh)
-  for (let y = 0; y < bh; y++)
-    for (let x = 0; x < bw; x++) {
-      const p = ((y + y0) * W + x + x0) * 4
-      bgAt(x + x0, y + y0, bg)
-      dists[y * bw + x] = colorDist(data[p], data[p + 1], data[p + 2], bg[0], bg[1], bg[2])
-    }
-  const sorted = Array.from(dists).sort((a, b) => a - b)
-  const p98 = sorted[Math.floor(sorted.length * 0.98)]
-  if (p98 < 22) return null
-  // ink color = mean of the most distinct pixels
-  let cr = 0, cg = 0, cb = 0, cn = 0
-  for (let y = 0; y < bh; y++)
-    for (let x = 0; x < bw; x++)
-      if (dists[y * bw + x] >= p98 * 0.7) {
-        const p = ((y + y0) * W + x + x0) * 4
-        cr += data[p]; cg += data[p + 1]; cb += data[p + 2]; cn++
-      }
-  const ink: RGB = [cr / cn, cg / cn, cb / cn]
-  const canvas = makeCanvas(bw, bh)
-  const ctx = ctx2d(canvas)
-  const img = ctx.createImageData(bw, bh)
-  let inkSum = 0
-  const holeIdx: number[] = []
-  for (let y = 0; y < bh; y++)
-    for (let x = 0; x < bw; x++) {
-      const p = ((y + y0) * W + x + x0) * 4
-      bgAt(x + x0, y + y0, bg)
-      const vx = ink[0] - bg[0], vy = ink[1] - bg[1], vz = ink[2] - bg[2]
-      const len2 = vx * vx + vy * vy + vz * vz || 1
-      let a = ((data[p] - bg[0]) * vx + (data[p + 1] - bg[1]) * vy + (data[p + 2] - bg[2]) * vz) / len2
-      // gate by color distance so background texture does not leak into the matte
-      a = Math.min(a, smoothstep(p98 * 0.12, p98 * 0.45, dists[y * bw + x]) * 1.2)
-      a = smoothstep(0.1, 0.85, a)
-      const o = (y * bw + x) * 4
-      if (a > 0.3) {
-        // un-mix the background from semi-transparent edge pixels
-        for (let ch = 0; ch < 3; ch++) img.data[o + ch] = bg[ch] + (data[p + ch] - bg[ch]) / a
-      } else {
-        img.data[o] = ink[0]; img.data[o + 1] = ink[1]; img.data[o + 2] = ink[2]
-      }
-      img.data[o + 3] = a * 255
-      inkSum += a
-      if (a > 0.04) holeIdx.push((y + y0) * W + x + x0)
-    }
-  ctx.putImageData(img, 0, 0)
-  const inkRatio = inkSum / (bw * bh)
-  return {
-    box: { x: x0, y: y0, w: bw, h: bh },
-    canvas,
-    color: ink,
-    inkRatio,
-    contrast: colorDist(...ink, ...fallback),
-    bg: fallback,
-    holeIdx,
-  }
-}
-
-/* ------------------------------------------- graphic object segmentation */
-
-export type Segment = {
-  box: Box
-  canvas: HTMLCanvasElement
-  areaRatio: number
-  colorStd: number
-  meanColor: RGB
-}
-
-export function segmentObjects(r: Raster, texts: { box: Box; bg: RGB }[], textHole: Uint8Array, hole: Uint8Array): Segment[] {
-  const { w: W, h: H, data } = r
-  const s = Math.min(1, 320 / Math.max(W, H))
-  const lowCanvas = rasterToCanvas(r)
-  const low = drawableToRaster(lowCanvas, W * s, H * s)
-  const lw = low.w
-  const lh = low.h
-  const n = lw * lh
-  const { labels: rawLabels } = kmeans(low.data, n, 9)
-  const labels = modeFilter(rawLabels, lw, lh)
-  const regions = components(lw, lh, () => true, (i, j) => labels[i] === labels[j], false)
-  const isBg = new Uint8Array(n)
-  for (let i = 0; i < n; i++) {
-    const st = regions.stats[regions.ids[i]]
-    const frac = st.area / n
-    const edges = bitCount(st.edges)
-    const onlyBottom = st.edges === 2
-    const bg = frac >= 0.25 || (edges >= 2 && frac >= 0.01) || (edges === 1 && !onlyBottom && frac >= 0.03)
-    isBg[i] = bg ? 1 : 0
-  }
-  // text regions: the area under a text block belongs to an object only when the
-  // text's local backdrop differs from the global background (e.g. a button)
-  const textLow = new Int16Array(n).fill(-1)
-  texts.forEach((t, ti) => {
-    const b = t.box
-    for (let y = Math.floor(b.y * s); y <= Math.ceil((b.y + b.h) * s); y++)
-      for (let x = Math.floor(b.x * s); x <= Math.ceil((b.x + b.w) * s); x++)
-        if (x >= 0 && y >= 0 && x < lw && y < lh) textLow[y * lw + x] = ti
-  })
-  // smooth background field from background-labelled pixels
-  const col = new Float32Array(n * 3)
-  const wt = new Float32Array(n)
-  for (let i = 0; i < n; i++) {
-    col[i * 3] = low.data[i * 4]
-    col[i * 3 + 1] = low.data[i * 4 + 1]
-    col[i * 3 + 2] = low.data[i * 4 + 2]
-    wt[i] = isBg[i] && textLow[i] < 0 ? 1 : 0
-  }
-  const bgField = pushPull(col, wt, lw, lh)
-  const fg = new Uint8Array(n)
-  for (let i = 0; i < n; i++) {
-    if (textLow[i] >= 0) {
-      const tb = texts[textLow[i]].bg
-      if (colorDist(tb[0], tb[1], tb[2], bgField[i * 3], bgField[i * 3 + 1], bgField[i * 3 + 2]) > 22) fg[i] = 1
-      continue
-    }
-    if (isBg[i]) continue
-    const d = colorDist(low.data[i * 4], low.data[i * 4 + 1], low.data[i * 4 + 2], bgField[i * 3], bgField[i * 3 + 1], bgField[i * 3 + 2])
-    if (d > 20) fg[i] = 1
-  }
-  const fgOpen = fg
-  const fgD = dilate(fgOpen, lw, lh, 1)
-  const blobs = components(lw, lh, (i) => fgD[i] === 1, () => true, true)
-  const minArea = n * 0.0006
-  type Group = { members: number[]; minx: number; miny: number; maxx: number; maxy: number; area: number }
-  let groups: Group[] = blobs.stats
-    .map((st, id) => ({ members: [id], minx: st.minx, miny: st.miny, maxx: st.maxx, maxy: st.maxy, area: st.area }))
-    .filter((g) => g.area >= minArea)
-  // proximity grouping: assemble small fragments (logo marks, icons) into one component
-  const gap = Math.max(2, Math.round(Math.max(lw, lh) * 0.012))
-  let merged = true
-  while (merged) {
-    merged = false
-    outer: for (let a = 0; a < groups.length; a++)
-      for (let b = a + 1; b < groups.length; b++) {
-        const A = groups[a]
-        const B = groups[b]
-        if (A.area > n * 0.03 && B.area > n * 0.03) continue
-        if (A.minx - gap > B.maxx || B.minx - gap > A.maxx || A.miny - gap > B.maxy || B.miny - gap > A.maxy) continue
-        groups[a] = {
-          members: [...A.members, ...B.members],
-          minx: Math.min(A.minx, B.minx),
-          miny: Math.min(A.miny, B.miny),
-          maxx: Math.max(A.maxx, B.maxx),
-          maxy: Math.max(A.maxy, B.maxy),
-          area: A.area + B.area,
-        }
-        groups.splice(b, 1)
-        merged = true
-        break outer
-      }
-  }
-  groups = groups.filter((g) => g.area <= n * 0.65).sort((a, b) => b.area - a.area).slice(0, 30)
-
-  const segments: Segment[] = []
-  for (const g of groups) {
-    const memberSet = new Set(g.members)
-    const gw = g.maxx - g.minx + 1
-    const gh = g.maxy - g.miny + 1
-    // local low-res mask with a 2px margin
-    const m = 2
-    const mw = gw + m * 2
-    const mh = gh + m * 2
-    const mask = new Uint8Array(mw * mh)
-    for (let y = g.miny; y <= g.maxy; y++)
-      for (let x = g.minx; x <= g.maxx; x++) {
-        const i = y * lw + x
-        if (memberSet.has(blobs.ids[i]) && fgOpen[i]) mask[(y - g.miny + m) * mw + (x - g.minx + m)] = 1
-      }
-    const band = dilate(mask, mw, mh, 1)
-    const core = erode(mask, mw, mh, 1)
-    const fx0 = Math.max(0, Math.floor((g.minx - m) / s))
-    const fy0 = Math.max(0, Math.floor((g.miny - m) / s))
-    const fx1 = Math.min(W - 1, Math.ceil((g.maxx + m + 1) / s))
-    const fy1 = Math.min(H - 1, Math.ceil((g.maxy + m + 1) / s))
-    const bw = fx1 - fx0 + 1
-    const bh = fy1 - fy0 + 1
-    const alpha = new Float32Array(bw * bh)
-    let tminx = bw, tminy = bh, tmaxx = -1, tmaxy = -1
-    let sr = 0, sg = 0, sb = 0, sa = 0, sq = 0
-    for (let y = 0; y < bh; y++)
-      for (let x = 0; x < bw; x++) {
-        const gx = x + fx0
-        const gy = y + fy0
-        const lx = Math.floor((gx + 0.5) * s) - g.minx + m
-        const ly = Math.floor((gy + 0.5) * s) - g.miny + m
-        if (lx < 0 || ly < 0 || lx >= mw || ly >= mh) continue
-        const mi = ly * mw + lx
-        if (!band[mi]) continue
-        const p = (gy * W + gx) * 4
-        let a: number
-        if (core[mi]) a = 1
-        else {
-          const bx = Math.min(lw - 1, Math.max(0, Math.floor(gx * s)))
-          const by = Math.min(lh - 1, Math.max(0, Math.floor(gy * s)))
-          const bi = (by * lw + bx) * 3
-          a = smoothstep(10, 36, colorDist(data[p], data[p + 1], data[p + 2], bgField[bi], bgField[bi + 1], bgField[bi + 2]))
-        }
-        if (a < 0.03) continue
-        alpha[y * bw + x] = a
-        if (x < tminx) tminx = x
-        if (y < tminy) tminy = y
-        if (x > tmaxx) tmaxx = x
-        if (y > tmaxy) tmaxy = y
-        const lum = luminance(data[p], data[p + 1], data[p + 2])
-        sr += data[p] * a; sg += data[p + 1] * a; sb += data[p + 2] * a; sa += a; sq += lum * lum * a
-      }
-    if (tmaxx < 0 || sa < 30) continue
-    const cw = tmaxx - tminx + 1
-    const ch = tmaxy - tminy + 1
-    const canvas = makeCanvas(cw, ch)
-    const ctx = ctx2d(canvas)
-    const img = ctx.createImageData(cw, ch)
-    let underText = 0
-    for (let y = 0; y < ch; y++)
-      for (let x = 0; x < cw; x++) {
-        const a = alpha[(y + tminy) * bw + x + tminx]
-        if (!a) continue
-        const gx = x + tminx + fx0
-        const gy = y + tminy + fy0
-        const p = (gy * W + gx) * 4
-        const o = (y * cw + x) * 4
-        if (textHole[gy * W + gx]) underText++
-        if (a < 1 && a > 0.15) {
-          const bx = Math.min(lw - 1, Math.floor(gx * s))
-          const by = Math.min(lh - 1, Math.floor(gy * s))
-          const bi = (by * lw + bx) * 3
-          for (let c = 0; c < 3; c++) img.data[o + c] = bgField[bi + c] + (data[p + c] - bgField[bi + c]) / a
-        } else {
-          img.data[o] = data[p]; img.data[o + 1] = data[p + 1]; img.data[o + 2] = data[p + 2]
-        }
-        img.data[o + 3] = a * 255
-        hole[gy * W + gx] = 1
-      }
-    if (underText) {
-      // rebuild the object surface hidden beneath its text from the object's own pixels
-      const cc = new Float32Array(cw * ch * 3)
-      const cwt = new Float32Array(cw * ch)
-      for (let i = 0; i < cw * ch; i++) {
-        const gx = (i % cw) + tminx + fx0
-        const gy = ((i / cw) | 0) + tminy + fy0
-        const known = img.data[i * 4 + 3] > 0 && !textHole[gy * W + gx]
-        cwt[i] = known ? 1 : 0
-        cc[i * 3] = img.data[i * 4]; cc[i * 3 + 1] = img.data[i * 4 + 1]; cc[i * 3 + 2] = img.data[i * 4 + 2]
-      }
-      const filled = pushPull(cc, cwt, cw, ch)
-      for (let i = 0; i < cw * ch; i++) {
-        if (cwt[i] || !img.data[i * 4 + 3]) continue
-        img.data[i * 4] = filled[i * 3]; img.data[i * 4 + 1] = filled[i * 3 + 1]; img.data[i * 4 + 2] = filled[i * 3 + 2]
-        img.data[i * 4 + 3] = 255
-      }
-    }
-    ctx.putImageData(img, 0, 0)
-    const meanColor: RGB = [sr / sa, sg / sa, sb / sa]
-    const meanLum = luminance(...meanColor)
-    segments.push({
-      box: { x: fx0 + tminx, y: fy0 + tminy, w: cw, h: ch },
-      canvas,
-      areaRatio: sa / (W * H),
-      colorStd: Math.sqrt(Math.max(0, sq / sa - meanLum * meanLum)),
-      meanColor,
-    })
-  }
-  return segments
 }
 
 /* ---------------------------------------------------- smart cutout */

@@ -37,16 +37,16 @@ type Processed = HTMLCanvasElement | HTMLImageElement
 const processed = new WeakMap<HTMLImageElement, Map<string, HTMLCanvasElement>>()
 const meanLum = new WeakMap<HTMLImageElement, number>()
 
-export const isNeutral = (a: ImageAdjust, flipX = false) =>
-  !a.tint && !a.hue && !a.saturation && !a.brightness && !flipX
+export const isNeutral = (a: ImageAdjust, flipX = false, flipY = false) =>
+  !a.tint && !a.hue && !a.saturation && !a.brightness && !a.contrast && !a.blur && !flipX && !flipY
 
 /**
  * Applies recolor (luminance-preserving tint), HSL adjustments and flip to an
  * image layer. Results are memoised per source image and settings.
  */
-export function processImage(img: HTMLImageElement, a: ImageAdjust, flipX = false): Processed {
-  if (isNeutral(a, flipX)) return img
-  const key = `${a.tint}|${a.preserveShading}|${a.hue}|${a.saturation}|${a.brightness}|${flipX}`
+export function processImage(img: HTMLImageElement, a: ImageAdjust, flipX = false, flipY = false): Processed {
+  if (isNeutral(a, flipX, flipY)) return img
+  const key = `${a.tint}|${a.preserveShading}|${a.hue}|${a.saturation}|${a.brightness}|${a.contrast ?? 0}|${a.blur ?? 0}|${flipX}|${flipY}`
   let cache = processed.get(img)
   if (!cache) {
     cache = new Map()
@@ -60,11 +60,12 @@ export function processImage(img: HTMLImageElement, a: ImageAdjust, flipX = fals
   c.width = w
   c.height = h
   const ctx = c.getContext('2d', { willReadFrequently: true })!
-  if (flipX) {
-    ctx.translate(w, 0)
-    ctx.scale(-1, 1)
-  }
+  ctx.translate(flipX ? w : 0, flipY ? h : 0)
+  ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1)
+  const filters = [a.contrast ? `contrast(${100 + a.contrast}%)` : '', a.blur ? `blur(${a.blur}px)` : ''].filter(Boolean).join(' ')
+  if (filters) ctx.filter = filters
   ctx.drawImage(img, 0, 0)
+  ctx.filter = 'none'
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   const id = ctx.getImageData(0, 0, w, h)
   const d = id.data

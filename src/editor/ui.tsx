@@ -1,3 +1,4 @@
+import { Pipette } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 
 export function Section({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
@@ -175,6 +176,8 @@ export function Slider({
   )
 }
 
+const hasEyeDropper = typeof window !== 'undefined' && 'EyeDropper' in window
+
 export function ColorField({
   value,
   onChange,
@@ -201,6 +204,25 @@ export function ColorField({
             aria-label={label ?? 'Color'}
           />
         </label>
+        {hasEyeDropper && (
+          <button
+            type="button"
+            title="Pick a color from the screen"
+            aria-label="Eyedropper"
+            onClick={async () => {
+              try {
+                const ED = (window as unknown as { EyeDropper: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper
+                const r = await new ED().open()
+                onChange(r.sRGBHex)
+              } catch {
+                /* cancelled */
+              }
+            }}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800"
+          >
+            <Pipette className="h-3.5 w-3.5" />
+          </button>
+        )}
         <input
           className="h-8 w-full min-w-0 rounded-md border border-zinc-200 px-2 font-mono text-[12px] uppercase text-zinc-800 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
           value={hex}

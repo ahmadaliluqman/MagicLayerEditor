@@ -1,4 +1,4 @@
-import type { TextLayer } from './types'
+import { displayText, type TextLayer } from './types'
 
 let measureCtx: CanvasRenderingContext2D | null = null
 const ctx = () => (measureCtx ??= document.createElement('canvas').getContext('2d')!)
@@ -12,7 +12,7 @@ export const cssFont = (l: Pick<TextLayer, 'italic' | 'fontWeight' | 'fontSize' 
 export function measureText(l: TextLayer) {
   const c = ctx()
   c.font = cssFont(l)
-  const lines = l.text.split(/\r?\n/)
+  const lines = displayText(l).split(/\r?\n/)
   let width = 0
   for (const line of lines) {
     const w = c.measureText(line).width + l.letterSpacing * Math.max(0, [...line].length)
@@ -48,12 +48,4 @@ export function toLive(l: TextLayer): TextLayer {
   if (l.align === 'center') x = l.x + l.width / 2 - m.width / 2
   else if (l.align === 'right') x = l.x + l.width - m.width - 2
   return { ...l, raster: null, x, y: l.y + 3 - m.inkTop, width: m.width, height: m.height }
-}
-
-/** Fits a font size so `text` rendered in the given font spans `targetWidth` pixels. */
-export function fitFontSize(text: string, family: string, weight: number, targetWidth: number) {
-  const c = ctx()
-  c.font = `${weight} 100px "${family}"`
-  const w = c.measureText(text).width
-  return w > 0 ? (targetWidth / w) * 100 : 0
 }

@@ -1,4 +1,4 @@
-import { Circle, ImagePlus, Square, Star, Triangle } from 'lucide-react'
+import { Circle, ImagePlus, Minus, Square, Star, Triangle } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { ensureFont } from '../lib/fonts'
 import { measureText } from '../lib/text'
@@ -52,15 +52,18 @@ export default function AddPanel({ doc, onAdd, notify }: Props) {
 
   const addShape = (shape: ShapeLayer['shape']) => {
     const s = Math.round(Math.min(doc.width, doc.height) * 0.3)
+    const isLine = shape === 'line'
+    const lw = Math.round(doc.width * 0.4)
+    const lh = Math.max(4, Math.round(doc.width * 0.006))
     onAdd({
       id: uid(),
       type: 'shape',
       shape,
-      name: { rect: 'Rectangle', ellipse: 'Circle', triangle: 'Triangle', star: 'Star' }[shape],
-      x: (doc.width - s) / 2,
-      y: (doc.height - s) / 2,
-      width: s,
-      height: s,
+      name: { rect: 'Rectangle', ellipse: 'Circle', triangle: 'Triangle', star: 'Star', line: 'Line' }[shape],
+      x: (doc.width - (isLine ? lw : s)) / 2,
+      y: (doc.height - (isLine ? lh : s)) / 2,
+      width: isLine ? lw : s,
+      height: isLine ? lh : s,
       rotation: 0,
       opacity: 1,
       visible: true,
@@ -68,7 +71,7 @@ export default function AddPanel({ doc, onAdd, notify }: Props) {
       fill: '#7c3aed',
       stroke: '#18181b',
       strokeWidth: 0,
-      cornerRadius: shape === 'rect' ? Math.round(s * 0.08) : 0,
+      cornerRadius: shape === 'rect' ? Math.round(s * 0.08) : isLine ? lh / 2 : 0,
     })
   }
 
@@ -92,6 +95,7 @@ export default function AddPanel({ doc, onAdd, notify }: Props) {
         kind: 'upload',
         name: file.name.replace(/\.[^.]+$/, '').slice(0, 28) || 'Image',
         src,
+        pristineSrc: src,
         x: (doc.width - w) / 2,
         y: (doc.height - h) / 2,
         width: w,
@@ -127,13 +131,14 @@ export default function AddPanel({ doc, onAdd, notify }: Props) {
         ))}
       </Section>
       <Section title="Shapes">
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-5 gap-2">
           {(
             [
               ['rect', Square, 'Rectangle'],
               ['ellipse', Circle, 'Circle'],
               ['triangle', Triangle, 'Triangle'],
               ['star', Star, 'Star'],
+              ['line', Minus, 'Line'],
             ] as const
           ).map(([shape, Icon, label]) => (
             <button

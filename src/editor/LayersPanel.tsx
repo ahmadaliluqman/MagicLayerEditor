@@ -1,11 +1,11 @@
-import { Eye, EyeOff, GripVertical, Image as ImageIcon, Lock, LockOpen, Shapes, Sparkles, Stamp, Type } from 'lucide-react'
+import { Eye, EyeOff, GripVertical, Image as ImageIcon, Lock, LockOpen, Shapes, Smile, Sparkles, Stamp, Type } from 'lucide-react'
 import { useState } from 'react'
 import type { Layer } from '../lib/types'
 
 type Props = {
   layers: Layer[]
-  selectedId: string | null
-  onSelect: (id: string) => void
+  selectedIds: string[]
+  onSelect: (id: string, additive: boolean) => void
   onHover: (id: string | null) => void
   onUpdate: (id: string, fn: (l: Layer) => Layer) => void
   onMove: (id: string, toIndex: number) => void
@@ -15,10 +15,12 @@ const iconFor = (l: Layer) => {
   if (l.type === 'text') return Type
   if (l.type === 'shape') return Shapes
   if (l.kind === 'logo') return Stamp
+  if (l.kind === 'icon') return Smile
+  if (l.kind === 'shape') return Shapes
   return ImageIcon
 }
 
-export default function LayersPanel({ layers, selectedId, onSelect, onHover, onUpdate, onMove }: Props) {
+export default function LayersPanel({ layers, selectedIds, onSelect, onHover, onUpdate, onMove }: Props) {
   const [dragId, setDragId] = useState<string | null>(null)
   const [overIndex, setOverIndex] = useState<number | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
@@ -36,7 +38,7 @@ export default function LayersPanel({ layers, selectedId, onSelect, onHover, onU
       <ul className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4" onDragLeave={() => setOverIndex(null)}>
         {ordered.map((l, visualIndex) => {
           const Icon = iconFor(l)
-          const active = l.id === selectedId
+          const active = selectedIds.includes(l.id)
           return (
             <li
               key={l.id}
@@ -61,7 +63,7 @@ export default function LayersPanel({ layers, selectedId, onSelect, onHover, onU
               }}
               onMouseEnter={() => onHover(l.id)}
               onMouseLeave={() => onHover(null)}
-              onClick={() => onSelect(l.id)}
+              onClick={(e) => onSelect(l.id, e.shiftKey || e.metaKey || e.ctrlKey)}
               className={`group relative flex h-10 cursor-pointer items-center gap-2 rounded-lg pl-1 pr-1.5 text-[13px] transition-colors ${
                 active ? 'bg-violet-50 text-violet-900' : 'text-zinc-700 hover:bg-zinc-50'
               } ${dragId === l.id ? 'opacity-40' : ''} ${!l.visible ? 'text-zinc-400' : ''}`}

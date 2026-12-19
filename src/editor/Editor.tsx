@@ -18,24 +18,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Logo from '../components/Logo'
 import { ensureFont, nearestWeight } from '../lib/fonts'
 import { relayout, toLive } from '../lib/text'
-import { uid, type Background, type Doc, type Layer, type TextLayer } from '../lib/types'
+import { DEFAULT_ADJUST, uid, type Background, type Doc, type ImageLayer, type Layer, type TextLayer } from '../lib/types'
 import AddPanel from './AddPanel'
+import type { AlignKind } from './AlignBar'
 import BackgroundPanel from './BackgroundPanel'
 import CanvasStage from './CanvasStage'
-import { downloadURL, extractPalette, getImage } from './imaging'
+import { downloadURL, extractPalette, getImage, readFileAsDataURL } from './imaging'
 import Inspector, { type Arrange } from './Inspector'
 import LayersPanel from './LayersPanel'
+import MaskEditor, { type RefineResult, type Trimmed } from './MaskEditor'
+import MultiInspector from './MultiInspector'
 import { IconBtn } from './ui'
 import { useHistory } from './useHistory'
 
 type Tab = 'layers' | 'add' | 'background'
-const METRIC_KEYS = ['text', 'fontFamily', 'fontWeight', 'italic', 'fontSize', 'letterSpacing', 'lineHeight', 'underline', 'align']
+const RELAYOUT_KEYS = ['text', 'fontFamily', 'fontWeight', 'italic', 'fontSize', 'letterSpacing', 'lineHeight', 'underline', 'align', 'uppercase']
+const LIVE_KEYS = [...RELAYOUT_KEYS, 'strokeWidth', 'stroke']
 
 export default function Editor({ initial, onExit }: { initial: Doc; onExit: () => void }) {
   const h = useHistory(initial)
   const doc = h.present
   const { commit } = h
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('layers')
   const [compare, setCompare] = useState(false)
@@ -45,6 +49,8 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   const [exportOpen, setExportOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [palette, setPalette] = useState<string[]>([])
+  const [refineId, setRefineId] = useState<string | null>(null)
+  const clipboard = useRef<Layer[]>([])
   const mainRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Konva.Stage>(null)
   const overlayRef = useRef<Konva.Layer>(null)
@@ -52,7 +58,9 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   const hasSource = initial.layers.some((l) => l.detected) || initial.background.mode === 'clean'
 
   const zoom = zoomMode === 'fit' ? fitZoom : zoomMode
-  const selected = doc.layers.find((l) => l.id === selectedId) ?? null
+  const selectedLayers = useMemo(() => doc.layers.filter((l) => selectedIds.includes(l.id)), [doc.layers, selectedIds])
+  const selected = selectedLayers.length === 1 ? selectedLayers[0] : null
+  const refineLayer = doc.layers.find((l) => l.id === refineId) ?? null
 
   const notify = useCallback((m: string) => setToast(m), [])
   useEffect(() => {
@@ -82,9 +90,14 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
     return () => ro.disconnect()
   }, [doc.width, doc.height])
 
+  /* ------------------------------------------------------------ updates */
+
   const updateLayer = useCallback(
-    (id: string, fn: (l: Layer) => Layer, key?: string) =>
-      commit((d) => ({ ...d, layers: d.layers.map((l) => (l.id === id ? fn(l) : l)) }), key),
+    (id: string, fn: (l: Layer) => Layer, key?: string) => commit((d) => ({ ...d, layers: d.layers.map((l) => (l.id === id ? fn(l) : l)) }), key),
+    [commit],
+  )
+  const updateMany = useCallback(
+    (ids: string[], fn: (l: Layer) => Layer, key?: string) => commit((d) => ({ ...d, layers: d.layers.map((l) => (ids.includes(l.id) ? fn(l) : l)) }), key),
     [commit],
   )
 
@@ -95,14 +108,13 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
       const family = patch.fontFamily ?? cur.fontFamily
       const weight = nearestWeight(family, patch.fontWeight ?? cur.fontWeight) as TextLayer['fontWeight']
       await ensureFont(family, weight, patch.italic ?? cur.italic)
-      const metric = METRIC_KEYS.some((k) => k in patch)
       updateLayer(
         id,
         (l) => {
           if (l.type !== 'text') return l
           const next: TextLayer = { ...l, ...patch, fontWeight: weight }
-          if (l.raster) return metric ? toLive(next) : next
-          return metric ? relayout(l, next) : next
+          if (l.raster) return LIVE_KEYS.some((k) => k in patch) ? toLive(next) : next
+          return RELAYOUT_KEYS.some((k) => k in patch) ? relayout(l, next) : next
         },
         key,
       )
@@ -110,42 +122,46 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
     [doc.layers, updateLayer],
   )
 
-  const updateBg = useCallback(
-    (fn: (b: Background) => Background, key?: string) => commit((d) => ({ ...d, background: fn(d.background) }), key),
-    [commit],
-  )
+  const updateBg = useCallback((fn: (b: Background) => Background, key?: string) => commit((d) => ({ ...d, background: fn(d.background) }), key), [commit])
+
+  /* ---------------------------------------------------------- selection */
+
+  const select = useCallback((id: string | null, additive: boolean) => {
+    if (!id) {
+      if (!additive) setSelectedIds([])
+      return
+    }
+    setSelectedIds((cur) => (additive ? (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]) : [id]))
+  }, [])
+
+  /* ------------------------------------------------------------ actions */
 
   const addLayer = useCallback(
     (l: Layer) => {
       commit((d) => ({ ...d, layers: [...d.layers, l] }))
-      setSelectedId(l.id)
+      setSelectedIds([l.id])
     },
     [commit],
   )
 
-  const deleteLayer = useCallback(
-    (id: string) => {
-      commit((d) => ({ ...d, layers: d.layers.filter((l) => l.id !== id) }))
-      setSelectedId(null)
+  const deleteLayers = useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return
+      commit((d) => ({ ...d, layers: d.layers.filter((l) => !ids.includes(l.id)) }))
+      setSelectedIds([])
       setHoveredId(null)
     },
     [commit],
   )
 
-  const duplicateLayer = useCallback(
-    (id: string) => {
-      const src = doc.layers.find((l) => l.id === id)
-      if (!src) return
-      const copy = { ...src, id: uid(), name: `${src.name} copy`, x: src.x + 24, y: src.y + 24, locked: false } as Layer
-      commit((d) => {
-        const i = d.layers.findIndex((l) => l.id === id)
-        const layers = [...d.layers]
-        layers.splice(i + 1, 0, copy)
-        return { ...d, layers }
-      })
-      setSelectedId(copy.id)
+  const insertCopies = useCallback(
+    (sources: Layer[], offset: number) => {
+      if (!sources.length) return
+      const copies = sources.map((s) => ({ ...s, id: uid(), name: `${s.name} copy`, x: s.x + offset, y: s.y + offset, locked: false }) as Layer)
+      commit((d) => ({ ...d, layers: [...d.layers, ...copies] }))
+      setSelectedIds(copies.map((c) => c.id))
     },
-    [commit, doc.layers],
+    [commit],
   )
 
   const moveLayer = useCallback(
@@ -166,63 +182,359 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   const arrange = useCallback(
     (id: string, a: Arrange) => {
       const i = doc.layers.findIndex((l) => l.id === id)
-      const to = a === 'front' ? doc.layers.length - 1 : a === 'back' ? 0 : a === 'forward' ? i + 1 : i - 1
-      moveLayer(id, to)
+      moveLayer(id, a === 'front' ? doc.layers.length - 1 : a === 'back' ? 0 : a === 'forward' ? i + 1 : i - 1)
     },
     [doc.layers, moveLayer],
   )
 
+  const align = useCallback(
+    (k: AlignKind) => {
+      const sel = selectedLayers.filter((l) => !l.locked)
+      if (!sel.length) return
+      const b =
+        sel.length === 1
+          ? { x: 0, y: 0, w: doc.width, h: doc.height }
+          : (() => {
+              const x0 = Math.min(...sel.map((l) => l.x))
+              const y0 = Math.min(...sel.map((l) => l.y))
+              const x1 = Math.max(...sel.map((l) => l.x + l.width))
+              const y1 = Math.max(...sel.map((l) => l.y + l.height))
+              return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+            })()
+      updateMany(
+        sel.map((l) => l.id),
+        (l) => {
+          if (k === 'left') return { ...l, x: b.x }
+          if (k === 'hcenter') return { ...l, x: b.x + b.w / 2 - l.width / 2 }
+          if (k === 'right') return { ...l, x: b.x + b.w - l.width }
+          if (k === 'top') return { ...l, y: b.y }
+          if (k === 'vcenter') return { ...l, y: b.y + b.h / 2 - l.height / 2 }
+          return { ...l, y: b.y + b.h - l.height }
+        },
+      )
+    },
+    [selectedLayers, doc.width, doc.height, updateMany],
+  )
+
+  const distribute = useCallback(
+    (axis: 'h' | 'v') => {
+      const sel = selectedLayers.filter((l) => !l.locked)
+      if (sel.length < 3) return
+      const c = (l: Layer) => (axis === 'h' ? l.x + l.width / 2 : l.y + l.height / 2)
+      const sorted = [...sel].sort((a, b) => c(a) - c(b))
+      const first = c(sorted[0])
+      const step = (c(sorted[sorted.length - 1]) - first) / (sorted.length - 1)
+      const target = new Map(sorted.map((l, i) => [l.id, first + step * i]))
+      updateMany(
+        sel.map((l) => l.id),
+        (l) => (axis === 'h' ? { ...l, x: target.get(l.id)! - l.width / 2 } : { ...l, y: target.get(l.id)! - l.height / 2 }),
+      )
+    },
+    [selectedLayers, updateMany],
+  )
+
+  /** Renders the given layers exactly as displayed into one bitmap (doc resolution). */
+  const rasterize = useCallback(
+    (ids: string[]) => {
+      const stage = stageRef.current
+      if (!stage) return null
+      const nodes = ids.map((id) => stage.findOne('#' + id)).filter((n): n is Konva.Node => !!n && n.visible())
+      if (!nodes.length) return null
+      const layer = nodes[0].getLayer()
+      if (!layer) return null
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+      for (const n of nodes) {
+        const r = n.getClientRect({ relativeTo: layer })
+        x0 = Math.min(x0, r.x)
+        y0 = Math.min(y0, r.y)
+        x1 = Math.max(x1, r.x + r.width)
+        y1 = Math.max(y1, r.y + r.height)
+      }
+      x0 = Math.floor(x0)
+      y0 = Math.floor(y0)
+      x1 = Math.ceil(x1)
+      y1 = Math.ceil(y1)
+      const hidden = layer.getChildren().filter((ch) => !ids.includes(ch.id()) && ch.visible())
+      hidden.forEach((ch) => ch.visible(false))
+      try {
+        const canvas = layer.toCanvas({ x: x0 * zoom, y: y0 * zoom, width: (x1 - x0) * zoom, height: (y1 - y0) * zoom, pixelRatio: 1 / zoom })
+        return { src: canvas.toDataURL('image/png'), box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } }
+      } finally {
+        hidden.forEach((ch) => ch.visible(true))
+        layer.batchDraw()
+      }
+    },
+    [zoom],
+  )
+
+  const mergeSelection = useCallback(() => {
+    const ids = doc.layers.filter((l) => selectedIds.includes(l.id) && l.visible).map((l) => l.id)
+    if (ids.length < 2) return notify('Select two or more visible layers to merge')
+    const r = rasterize(ids)
+    if (!r) return
+    const top = Math.max(...ids.map((id) => doc.layers.findIndex((l) => l.id === id)))
+    const merged: ImageLayer = {
+      id: uid(),
+      type: 'image',
+      kind: 'graphic',
+      name: 'Merged layer',
+      x: r.box.x,
+      y: r.box.y,
+      width: r.box.w,
+      height: r.box.h,
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      src: r.src,
+      pristineSrc: r.src,
+      flipX: false,
+      adjust: { ...DEFAULT_ADJUST },
+    }
+    commit((d) => {
+      const pos = d.layers.slice(0, top).filter((l) => !ids.includes(l.id)).length
+      const layers = d.layers.filter((l) => !ids.includes(l.id))
+      layers.splice(pos, 0, merged)
+      return { ...d, layers }
+    })
+    setSelectedIds([merged.id])
+    notify(`Merged ${ids.length} layers`)
+  }, [doc.layers, selectedIds, rasterize, commit, notify])
+
+  const toGraphic = useCallback(
+    (id: string) => {
+      const l = doc.layers.find((x) => x.id === id)
+      if (!l || l.type !== 'text') return
+      const keepRaster = !!l.raster && (!l.originalFill || l.fill.toLowerCase() === l.originalFill.toLowerCase())
+      const r = keepRaster ? null : rasterize([id])
+      if (!keepRaster && !r) return
+      const img: ImageLayer = {
+        id: uid(),
+        type: 'image',
+        kind: 'graphic',
+        name: `${l.name} (graphic)`,
+        x: r ? r.box.x : l.x,
+        y: r ? r.box.y : l.y,
+        width: r ? r.box.w : l.width,
+        height: r ? r.box.h : l.height,
+        rotation: r ? 0 : l.rotation,
+        opacity: r ? 1 : l.opacity,
+        visible: true,
+        locked: false,
+        detected: l.detected,
+        originBox: r ? undefined : l.originBox,
+        shadow: r ? undefined : l.shadow,
+        blend: r ? undefined : l.blend,
+        src: r ? r.src : l.raster!,
+        pristineSrc: r ? r.src : undefined,
+        flipX: false,
+        adjust: { ...DEFAULT_ADJUST },
+      }
+      commit((d) => ({ ...d, layers: d.layers.map((x) => (x.id === id ? img : x)) }))
+      setSelectedIds([img.id])
+      notify('Converted to a graphic layer')
+    },
+    [doc.layers, rasterize, commit, notify],
+  )
+
+  const openRefine = useCallback(
+    (id: string) => {
+      const l = doc.layers.find((x) => x.id === id)
+      if (!l) return
+      if (l.type === 'image' && l.crop && (l.crop.t || l.crop.r || l.crop.b || l.crop.l)) return notify('Reset the crop before refining this layer')
+      if (l.type === 'text' && !l.raster) return notify('Refine works on original-pixel text. Use “Is a graphic” first.')
+      if (l.type === 'shape') return
+      setRefineId(id)
+    },
+    [doc.layers, notify],
+  )
+
+  const applyRefine = useCallback(
+    (res: RefineResult) => {
+      const l = refineLayer
+      setRefineId(null)
+      if (!l || l.type === 'shape') return
+      const sx = l.width / res.natW
+      const sy = l.height / res.natH
+      const th = (l.rotation * Math.PI) / 180
+      const place = (t: Trimmed) => {
+        const dx = t.x * sx
+        const dy = t.y * sy
+        return { x: l.x + dx * Math.cos(th) - dy * Math.sin(th), y: l.y + dx * Math.sin(th) + dy * Math.cos(th), width: t.w * sx, height: t.h * sy }
+      }
+      const origin = (t: Trimmed) => {
+        const ob = l.originBox
+        if (!ob) return undefined
+        const kx = ob.w / res.natW
+        const ky = ob.h / res.natH
+        return { x: ob.x + t.x * kx, y: ob.y + t.y * ky, w: t.w * kx, h: t.h * ky }
+      }
+      const main = res.main
+      let updated: Layer | null = null
+      if (main) {
+        const geo = res.trimmed ? { ...place(main), originBox: origin(main) } : {}
+        updated = l.type === 'image' ? ({ ...l, src: main.src, ...geo } as Layer) : ({ ...l, raster: main.src, ...geo } as Layer)
+      }
+      const piece: ImageLayer | null = res.split
+        ? {
+            id: uid(),
+            type: 'image',
+            kind: 'graphic',
+            name: `${l.name} (split)`,
+            ...place(res.split),
+            rotation: l.rotation,
+            opacity: l.opacity,
+            visible: true,
+            locked: false,
+            detected: l.detected,
+            originBox: origin(res.split),
+            src: res.split.src,
+            pristineSrc: l.originBox ? undefined : res.split.src,
+            flipX: false,
+            adjust: l.type === 'image' ? { ...l.adjust } : { ...DEFAULT_ADJUST },
+          }
+        : null
+      commit((d) => {
+        const layers: Layer[] = []
+        for (const x of d.layers) {
+          if (x.id !== l.id) {
+            layers.push(x)
+            continue
+          }
+          if (updated) layers.push(updated)
+          if (piece) layers.push(piece)
+        }
+        return { ...d, layers }
+      })
+      setSelectedIds(piece ? [piece.id] : updated ? [updated.id] : [])
+      if (piece) notify('Split into a new layer')
+    },
+    [refineLayer, commit, notify],
+  )
+
   const focusText = useCallback((id: string) => {
-    setSelectedId(id)
+    setSelectedIds([id])
     setTimeout(() => {
       textRef.current?.focus()
       textRef.current?.select()
     }, 30)
   }, [])
 
-  // keyboard shortcuts
+  const addImageFromFile = useCallback(
+    async (file: File) => {
+      try {
+        const src = await readFileAsDataURL(file)
+        const img = await getImage(src)
+        const max = Math.min(doc.width, doc.height) * 0.5
+        const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight))
+        const w = img.naturalWidth * k
+        const hh = img.naturalHeight * k
+        addLayer({
+          id: uid(),
+          type: 'image',
+          kind: 'upload',
+          name: 'Pasted image',
+          src,
+          pristineSrc: src,
+          x: (doc.width - w) / 2,
+          y: (doc.height - hh) / 2,
+          width: w,
+          height: hh,
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          flipX: false,
+          adjust: { ...DEFAULT_ADJUST },
+        })
+      } catch {
+        notify('That image could not be pasted')
+      }
+    },
+    [doc.width, doc.height, addLayer, notify],
+  )
+
+  /* ----------------------------------------------------------- keyboard */
+
   useEffect(() => {
+    const isTyping = (t: EventTarget | null) => {
+      const el = t as HTMLElement | null
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
+    }
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement
-      const typing = t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable
+      if (refineId) return
+      const typing = isTyping(e.target)
       const mod = e.metaKey || e.ctrlKey
-      if (mod && e.key.toLowerCase() === 'z' && !typing) {
+      const key = e.key.toLowerCase()
+      if (mod && key === 'z' && !typing) {
         e.preventDefault()
         if (e.shiftKey) h.redo()
         else h.undo()
         return
       }
-      if (mod && e.key.toLowerCase() === 'y' && !typing) {
+      if (mod && key === 'y' && !typing) {
         e.preventDefault()
         h.redo()
         return
       }
       if (typing) return
-      if (e.key === 'Escape') setSelectedId(null)
-      if (!selected) return
+      if (mod && key === 'a') {
+        e.preventDefault()
+        setSelectedIds(doc.layers.filter((l) => l.visible && !l.locked).map((l) => l.id))
+        return
+      }
+      if (e.key === 'Escape') setSelectedIds([])
+      if (!selectedLayers.length) return
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault()
-        deleteLayer(selected.id)
-      } else if (mod && e.key.toLowerCase() === 'd') {
+        deleteLayers(selectedLayers.map((l) => l.id))
+      } else if (mod && key === 'd') {
         e.preventDefault()
-        duplicateLayer(selected.id)
-      } else if (e.key.startsWith('Arrow') && !selected.locked) {
+        insertCopies(selectedLayers, 24)
+      } else if (mod && key === 'c') {
+        clipboard.current = selectedLayers.map((l) => ({ ...l }))
+        notify(`Copied ${selectedLayers.length} layer${selectedLayers.length > 1 ? 's' : ''}`)
+      } else if (mod && key === 'x') {
+        clipboard.current = selectedLayers.map((l) => ({ ...l }))
+        deleteLayers(selectedLayers.map((l) => l.id))
+      } else if (mod && key === 'e') {
+        e.preventDefault()
+        mergeSelection()
+      } else if (e.key.startsWith('Arrow')) {
         e.preventDefault()
         const step = e.shiftKey ? 10 : 1
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
-        updateLayer(selected.id, (l) => ({ ...l, x: l.x + dx, y: l.y + dy }), 'nudge-' + selected.id)
+        const ids = selectedLayers.filter((l) => !l.locked).map((l) => l.id)
+        updateMany(ids, (l) => ({ ...l, x: l.x + dx, y: l.y + dy }), 'nudge-' + ids.join())
+      }
+    }
+    const onPaste = (e: ClipboardEvent) => {
+      if (refineId || isTyping(e.target)) return
+      const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'))
+      if (file) {
+        e.preventDefault()
+        addImageFromFile(file)
+      } else if (clipboard.current.length) {
+        e.preventDefault()
+        insertCopies(clipboard.current, 24)
       }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [selected, h, deleteLayer, duplicateLayer, updateLayer])
+    window.addEventListener('paste', onPaste)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('paste', onPaste)
+    }
+  }, [refineId, selectedLayers, doc.layers, h, deleteLayers, insertCopies, mergeSelection, updateMany, notify, addImageFromFile])
+
+  /* ------------------------------------------------------------- export */
 
   const exportAs = async (type: 'png' | 'jpg' | 'json') => {
     setExportOpen(false)
     const base = doc.name.replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '') || 'design'
     if (type === 'json') {
-      const blob = new Blob([JSON.stringify({ app: 'strata', version: 1, doc }, null, 0)], { type: 'application/json' })
+      const blob = new Blob([JSON.stringify({ app: 'strata', version: 2, doc })], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
       downloadURL(url, `${base}.strata.json`)
       setTimeout(() => URL.revokeObjectURL(url), 2000)
@@ -238,9 +550,8 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
       const url = stage.toDataURL({ pixelRatio: target / zoom, mimeType: 'image/png' })
       overlay?.visible(true)
       stage.batchDraw()
-      if (type === 'png') {
-        downloadURL(url, `${base}.png`)
-      } else {
+      if (type === 'png') downloadURL(url, `${base}.png`)
+      else {
         const img = await getImage(url)
         const c = document.createElement('canvas')
         c.width = img.naturalWidth
@@ -249,7 +560,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
         ctx.fillStyle = '#ffffff'
         ctx.fillRect(0, 0, c.width, c.height)
         ctx.drawImage(img, 0, 0)
-        downloadURL(c.toDataURL('image/jpeg', 0.93), `${base}.jpg`)
+        downloadURL(c.toDataURL('image/jpeg', 0.95), `${base}.jpg`)
       }
       notify('Export complete')
     } catch (err) {
@@ -262,11 +573,11 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   }
 
   const counts = useMemo(() => {
-    const c = { text: 0, graphic: 0, logo: 0, photo: 0, shape: 0, upload: 0 }
+    const c: Record<string, number> = { text: 0, graphic: 0, logo: 0, photo: 0, shape: 0, upload: 0, icon: 0 }
     for (const l of doc.layers) {
       if (l.type === 'text') c.text++
       else if (l.type === 'shape') c.shape++
-      else c[l.kind]++
+      else c[l.kind] = (c[l.kind] ?? 0) + 1
     }
     return c
   }, [doc.layers])
@@ -275,7 +586,6 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
 
   return (
     <div className="flex h-screen flex-col bg-zinc-100 text-zinc-900">
-      {/* top bar */}
       <header className="flex h-14 shrink-0 items-center gap-3 border-b border-zinc-200 bg-white px-3">
         <button type="button" onClick={onExit} className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-zinc-50" title="Back to start">
           <Logo />
@@ -298,12 +608,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
           <IconBtn label="Zoom out" onClick={() => zoomTo(zoom / 1.2)}>
             <Minus className="h-4 w-4" />
           </IconBtn>
-          <button
-            type="button"
-            onClick={() => setZoomMode('fit')}
-            className="h-8 w-14 rounded-md text-[12px] tabular-nums text-zinc-700 hover:bg-zinc-100"
-            title="Fit to screen"
-          >
+          <button type="button" onClick={() => setZoomMode('fit')} className="h-8 w-14 rounded-md text-[12px] tabular-nums text-zinc-700 hover:bg-zinc-100" title="Fit to screen">
             {Math.round(zoom * 100)}%
           </button>
           <IconBtn label="Zoom in" onClick={() => zoomTo(zoom * 1.2)}>
@@ -349,12 +654,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
                     { t: 'jpg' as const, title: 'JPG', desc: 'Smaller file · white backdrop' },
                     { t: 'json' as const, title: 'Editable template', desc: 'Re-open later in Strata' },
                   ].map((o) => (
-                    <button
-                      key={o.t}
-                      type="button"
-                      onClick={() => exportAs(o.t)}
-                      className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-zinc-50"
-                    >
+                    <button key={o.t} type="button" onClick={() => exportAs(o.t)} className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-zinc-50">
                       <span className="flex h-8 w-8 items-center justify-center rounded-md bg-zinc-100 text-zinc-600">
                         {o.t === 'json' ? <FileJson className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}
                       </span>
@@ -372,7 +672,6 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {/* rail */}
         <nav className="flex w-[68px] shrink-0 flex-col items-center gap-1 border-r border-zinc-200 bg-white py-3" aria-label="Panels">
           {(
             [
@@ -395,23 +694,18 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
             </button>
           ))}
           <div className="flex-1" />
-          <button
-            type="button"
-            onClick={onExit}
-            className="flex w-14 flex-col items-center gap-1 rounded-lg py-2 text-[10px] font-medium text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800"
-          >
+          <button type="button" onClick={onExit} className="flex w-14 flex-col items-center gap-1 rounded-lg py-2 text-[10px] font-medium text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800">
             <FilePlus2 className="h-[18px] w-[18px]" />
             New
           </button>
         </nav>
 
-        {/* left panel */}
         <aside className="w-[272px] shrink-0 overflow-y-auto border-r border-zinc-200 bg-white">
           {tab === 'layers' && (
             <LayersPanel
               layers={doc.layers}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
+              selectedIds={selectedIds}
+              onSelect={select}
               onHover={setHoveredId}
               onUpdate={(id, fn) => updateLayer(id, fn)}
               onMove={moveLayer}
@@ -421,7 +715,6 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
           {tab === 'background' && <BackgroundPanel bg={doc.background} palette={palette} hasSource={hasSource} onChange={updateBg} notify={notify} />}
         </aside>
 
-        {/* canvas */}
         <main
           ref={mainRef}
           className="canvas-grid relative min-w-0 flex-1 overflow-auto"
@@ -430,21 +723,22 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
             zoomTo(zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08))
           }}
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setSelectedId(null)
+            if (e.target === e.currentTarget) setSelectedIds([])
           }}
         >
-          <div className="flex min-h-full min-w-full items-center justify-center p-12" onMouseDown={(e) => e.target === e.currentTarget && setSelectedId(null)}>
+          <div className="flex min-h-full min-w-full items-center justify-center p-12" onMouseDown={(e) => e.target === e.currentTarget && setSelectedIds([])}>
             <div className={`shadow-[0_1px_2px_rgba(0,0,0,0.06),0_12px_40px_-12px_rgba(24,24,27,0.25)] ${doc.background.mode === 'transparent' ? 'checker' : 'bg-white'}`}>
               <CanvasStage
                 doc={doc}
                 zoom={zoom}
-                selectedId={selectedId}
+                selectedIds={selectedIds}
                 hoveredId={hoveredId}
                 compare={compare}
                 stageRef={stageRef}
                 overlayRef={overlayRef}
-                onSelect={setSelectedId}
-                onChange={(id, fn) => updateLayer(id, fn)}
+                onSelect={select}
+                onSelectMany={setSelectedIds}
+                onChange={updateLayer}
                 onTextEdit={focusText}
               />
             </div>
@@ -456,7 +750,6 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
           )}
         </main>
 
-        {/* inspector */}
         <aside className="w-[288px] shrink-0 overflow-y-auto border-l border-zinc-200 bg-white">
           {selected ? (
             <Inspector
@@ -465,17 +758,34 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               palette={palette}
               update={(fn, key) => updateLayer(selected.id, fn, key)}
               updateText={(patch, key) => updateText(selected.id, patch, key)}
-              onDelete={() => deleteLayer(selected.id)}
-              onDuplicate={() => duplicateLayer(selected.id)}
+              onDelete={() => deleteLayers([selected.id])}
+              onDuplicate={() => insertCopies([selected], 24)}
               onArrange={(a) => arrange(selected.id, a)}
+              onAlign={align}
+              onRefine={() => openRefine(selected.id)}
+              onToGraphic={() => toGraphic(selected.id)}
               textRef={textRef}
               notify={notify}
+            />
+          ) : selectedLayers.length > 1 ? (
+            <MultiInspector
+              layers={selectedLayers}
+              onAlign={align}
+              onDistribute={distribute}
+              onMerge={mergeSelection}
+              onDuplicate={() => insertCopies(selectedLayers, 24)}
+              onDelete={() => deleteLayers(selectedLayers.map((l) => l.id))}
+              onOpacity={(v) => updateMany(selectedLayers.map((l) => l.id), (l) => ({ ...l, opacity: v }), 'multi-opacity')}
             />
           ) : (
             <DocSummary counts={counts} hasSource={hasSource} doc={doc} />
           )}
         </aside>
       </div>
+
+      {refineLayer && refineLayer.type !== 'shape' && (
+        <MaskEditor layer={refineLayer} originalSrc={doc.background.originalSrc} onApply={applyRefine} onClose={() => setRefineId(null)} />
+      )}
 
       {toast && (
         <div role="status" className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white shadow-lg">
@@ -491,6 +801,7 @@ function DocSummary({ counts, hasSource, doc }: { counts: Record<string, number>
     ['Text blocks', counts.text],
     ['Graphics & shapes', counts.graphic + counts.shape],
     ['Logos', counts.logo],
+    ['Icons & emoji', counts.icon],
     ['Photos', counts.photo],
     ['Uploads', counts.upload],
   ].filter(([, n]) => (n as number) > 0)
@@ -521,6 +832,9 @@ function DocSummary({ counts, hasSource, doc }: { counts: Record<string, number>
         {[
           ['Undo / Redo', 'Ctrl Z / Ctrl ⇧ Z'],
           ['Duplicate', 'Ctrl D'],
+          ['Copy / Paste', 'Ctrl C / V'],
+          ['Multi-select', '⇧ Click or drag'],
+          ['Merge selection', 'Ctrl E'],
           ['Delete', 'Del'],
           ['Nudge', 'Arrows (⇧ ×10)'],
           ['Edit text', 'Double-click'],
