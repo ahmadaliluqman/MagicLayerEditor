@@ -60,7 +60,7 @@ export default function Landing({ onImage, onSample, onBlank, onTemplate, error 
             <Sparkles className="h-3.5 w-3.5" /> Magic Layers
           </span>
           <h1 className="mt-5 text-[44px] font-semibold leading-[1.05] tracking-[-0.03em] text-zinc-950 sm:text-[56px]">
-            Turn any image into an editable design.
+            Turn any image into an editable layered design.
           </h1>
           <p className="mt-5 max-w-lg text-[16px] leading-relaxed text-zinc-600">
             Upload a poster, flyer or photo. Strata separates text, logos, shapes and photos into layers you can recolor, replace,
