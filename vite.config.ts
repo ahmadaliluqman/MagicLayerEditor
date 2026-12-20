@@ -18,7 +18,7 @@ export default defineConfig(({ mode }) => {
       sourcemap: emitSourcemaps ? 'inline' : false,
       minify: !emitSourcemaps,
     },
-    plugins: [
+    plugins: [dyadComponentTagger(), 
 react(),
       tailwindcss(),
       figmaSiteConfiguration(siteConfiguration),
@@ -605,6 +605,7 @@ function figmaMakeKitPlugin(options: { storiesGlob: string | string[] }): Plugin
 <div id="figma-make-kit-root"></div>
 <script type="module">
   import { stories } from 'virtual:figma-stories'
+import dyadComponentTagger from '@dyad-sh/react-vite-component-tagger';
   window.__FIGMA__ = Object.assign(window.__FIGMA__ ?? {}, { stories })
   window.dispatchEvent(new CustomEvent('figma.ready'))
 </script>
