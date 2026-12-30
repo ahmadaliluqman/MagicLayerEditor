@@ -29,7 +29,7 @@ export default function MultiInspector({ layers, onAlign, onDistribute, onMerge,
       </Section>
       <Section title="Correct Detections & Combine">
         {textCount >= 2 && (
-          <Button onClick={onMergeText} className="w-full border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100">
+          <Button onClick={onMergeText} className="w-full border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100">
             <Type className="h-4 w-4" /> Merge {textCount} text blocks
           </Button>
         )}

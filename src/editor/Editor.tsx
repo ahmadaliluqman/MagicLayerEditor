@@ -16,10 +16,10 @@ import {
   ScanEye,
   Shapes,
   SlidersHorizontal,
-  Sparkles,
   Type,
   Undo2,
   Upload,
+  Wand2,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Logo from '../components/Logo'
@@ -114,12 +114,12 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
     let alive = true
     const src = doc.background.originalSrc || doc.background.image
     if (!src) {
-      setPalette(['#ffffff', '#18181b', '#6d28d9', '#db2777', '#f97316', '#10b981', '#0f172a', '#fbbf24'])
+      setPalette(['#ffffff', '#18181b', '#146ef5', '#0ea5e9', '#f97316', '#10b981', '#0f172a', '#fbbf24'])
       return
     }
     extractPalette(src)
       .then((p) => alive && setPalette(['#ffffff', '#18181b', ...p.filter((c) => c !== '#ffffff' && c !== '#000000')].slice(0, 10)))
-      .catch(() => alive && setPalette(['#ffffff', '#18181b', '#6d28d9', '#db2777', '#f97316', '#10b981']))
+      .catch(() => alive && setPalette(['#ffffff', '#18181b', '#146ef5', '#0ea5e9', '#f97316', '#10b981']))
     return () => {
       alive = false
     }
@@ -645,7 +645,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
       const nextDoc = await analyzeImage(doc.background.originalSrc, doc.name, () => {}, { hint })
       commit(() => ({ ...nextDoc, id: doc.id, updatedAt: Date.now() }))
       setSelectedIds([])
-      notify(nextDoc.aiInsights?.aiUsed ? 'Re-scanned with AI Vision' : 'Re-scanned in local mode')
+      notify(nextDoc.aiInsights?.aiUsed ? 'Re-analyzed design layers' : 'Re-analyzed in local mode')
     },
     [doc.background.originalSrc, doc.name, doc.id, commit, notify],
   )
@@ -829,28 +829,28 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
 
   const zoomTo = (z: number) => setZoomMode(Math.max(0.05, Math.min(4, Math.round(z * 100) / 100)))
 
-  const navItems: [Tab, typeof Sparkles, string][] = [
-    ['ai', Sparkles, 'Magic AI'],
-    ['templates', LayoutTemplate, 'Templates'],
+  const navItems: [Tab, typeof Layers, string][] = [
+    ['layers', Layers, 'Layers'],
     ['elements', Shapes, 'Elements'],
     ['text', Type, 'Text'],
     ['uploads', Upload, 'Uploads'],
-    ['layers', Layers, 'Layers'],
     ['background', ImageIcon, 'Backdrop'],
+    ['ai', Wand2, 'Smart Tools'],
+    ['templates', LayoutTemplate, 'Templates'],
   ]
 
   return (
-    <div className="flex h-screen flex-col bg-zinc-100 text-zinc-900">
-      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-zinc-200 bg-white px-3">
-        <button type="button" onClick={onExit} className="flex items-center gap-2 rounded-lg px-2 py-1 text-zinc-700 hover:bg-zinc-100" title="Back to Studio Hub">
-          <ArrowLeft className="h-4 w-4 text-zinc-500" />
+    <div className="flex h-screen flex-col bg-[#F1F3F6] text-slate-900">
+      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-slate-200 bg-white px-3">
+        <button type="button" onClick={onExit} className="flex items-center gap-2 rounded-lg px-2 py-1 text-slate-700 hover:bg-slate-100" title="Back to Studio Hub">
+          <ArrowLeft className="h-4 w-4 text-slate-500" />
           <Logo />
         </button>
-        <div className="h-5 w-px bg-zinc-200" />
+        <div className="h-5 w-px bg-slate-200" />
         <input
           value={doc.name}
           onChange={(e) => commit((d) => ({ ...d, name: e.target.value }), 'name')}
-          className="h-8 w-44 min-w-0 rounded-md border border-transparent px-2 text-[13px] font-semibold text-zinc-800 outline-none hover:border-zinc-200 focus:border-violet-400 sm:w-56"
+          className="h-8 w-44 min-w-0 rounded-md border border-transparent px-2 text-[13px] font-semibold text-slate-800 outline-none hover:border-slate-200 focus:border-[#146ef5] sm:w-56"
           aria-label="Design name"
         />
         <div className="flex items-center gap-0.5">
@@ -882,7 +882,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
                       key={pr.label}
                       type="button"
                       onClick={() => resizeCanvas(pr.w, pr.h)}
-                      className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[12px] text-zinc-800 hover:bg-violet-50 hover:text-violet-800"
+                      className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[12px] text-zinc-800 hover:bg-blue-50 hover:text-[#146ef5]"
                     >
                       <span>{pr.label}</span>
                       <span className="font-mono text-[10px] text-zinc-400">
@@ -929,7 +929,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               onPointerUp={() => setCompare(false)}
               onPointerLeave={() => setCompare(false)}
               className={`hidden h-9 select-none items-center gap-1.5 rounded-lg border px-3 text-[12px] font-medium transition-colors lg:inline-flex ${
-                compare ? 'border-violet-300 bg-violet-50 text-violet-800' : 'border-zinc-200 text-zinc-700 hover:bg-zinc-50'
+                compare ? 'border-[#146ef5] bg-blue-50 text-[#0e58cc]' : 'border-zinc-200 text-zinc-700 hover:bg-zinc-50'
               }`}
               title="Hold to compare with original photo"
             >
@@ -954,7 +954,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               type="button"
               onClick={() => setExportOpen((v) => !v)}
               disabled={exporting}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-700 px-3.5 text-[12px] font-semibold text-white transition-colors hover:bg-violet-800 disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#146ef5] px-3.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#0e58cc] disabled:opacity-50"
               aria-expanded={exportOpen}
             >
               <Download className="h-4 w-4" />
@@ -997,11 +997,11 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               onClick={() => setTab(id)}
               aria-pressed={tab === id}
               className={`flex w-[58px] flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium transition-colors ${
-                tab === id ? 'bg-violet-50 text-violet-700' : 'text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900'
+                tab === id ? 'bg-blue-50 text-[#146ef5]' : 'text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900'
               }`}
             >
               <Icon className="h-[18px] w-[18px]" />
-              {label}
+              <span className="leading-tight">{label}</span>
             </button>
           ))}
         </nav>
@@ -1034,7 +1034,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
                       setZoomMode('fit')
                       notify(`Loaded "${t.title}"`)
                     }}
-                    className="w-full overflow-hidden rounded-xl border border-zinc-200 text-left transition-colors hover:border-violet-400"
+                    className="w-full overflow-hidden rounded-xl border border-zinc-200 text-left transition-colors hover:border-[#146ef5]"
                   >
                     {t.imageUrl ? (
                       <img src={t.imageUrl} alt={t.title} referrerPolicy="no-referrer" className="h-24 w-full object-cover" />
@@ -1067,7 +1067,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
                             notify(`Loaded "${loaded.name}"`)
                           }
                         }}
-                        className="w-full rounded-lg border border-zinc-200 px-2.5 py-2 text-left text-[12px] transition-colors hover:border-violet-400 hover:bg-violet-50/40"
+                        className="w-full rounded-lg border border-zinc-200 px-2.5 py-2 text-left text-[12px] transition-colors hover:border-[#146ef5] hover:bg-blue-50/40"
                       >
                         <div className="truncate font-medium text-zinc-900">{p.name}</div>
                         <div className="text-[10px] text-zinc-400">
@@ -1148,7 +1148,6 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
                 {Math.round(doc.width)} × {Math.round(doc.height)} px
               </span>
               <span>{doc.layers.length} layers</span>
-              {doc.aiInsights?.aiUsed && <span className="text-violet-700">AI Vision assisted</span>}
             </div>
             <div className="flex items-center gap-1">
               <IconBtn label="Zoom out" onClick={() => zoomTo(zoom / 1.15)} className="h-7 min-w-7">
@@ -1227,20 +1226,20 @@ function DocSummary({ counts, hasSource, doc, onOpenAi }: { counts: Record<strin
   ].filter(([, n]) => (n as number) > 0)
   return (
     <div className="p-4">
-      <h2 className="text-[13px] font-semibold text-zinc-900">{hasSource ? 'Magic Layers' : 'Design Canvas'}</h2>
+      <h2 className="text-[13px] font-semibold text-zinc-900">{hasSource ? 'Extracted Layers' : 'Design Canvas'}</h2>
       <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
         {hasSource
           ? 'Click any layer to edit Urdu/English text, curve titles, upscale photos, or fix detections.'
-          : 'Select an element on the canvas or add shapes, templates, and AI graphics from the left rail.'}
+          : 'Select an element on the canvas or add shapes, vectors, and graphics from the left rail.'}
       </p>
       {hasSource && (
         <button
           type="button"
           onClick={onOpenAi}
-          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-[12px] font-semibold text-violet-800 hover:bg-violet-100"
+          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-[12px] font-semibold text-[#0e58cc] hover:bg-blue-100"
         >
-          <Sparkles className="h-3.5 w-3.5" />
-          Open Magic AI & Auto Layout
+          <Wand2 className="h-3.5 w-3.5" />
+          Open Smart Tools & Auto Arrange
         </button>
       )}
       <dl className="mt-4 divide-y divide-zinc-100 rounded-xl border border-zinc-200">

@@ -3,6 +3,7 @@ import {
   AlignLeft,
   AlignRight,
   ArrowDownToLine,
+  ArrowUpRight,
   ArrowUpToLine,
   CaseUpper,
   ChevronDown,
@@ -14,6 +15,7 @@ import {
   FlipVertical2,
   ImageUp,
   Italic,
+  Layers,
   Link2,
   Link2Off,
   Loader2,
@@ -23,7 +25,6 @@ import {
   RotateCcw,
   Scissors,
   Shapes,
-  Sparkles,
   SplitSquareVertical,
   Trash2,
   Underline,
@@ -89,8 +90,8 @@ export default function Inspector(p: Props) {
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
             {KIND_LABEL[kind]}
             {layer.detected && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-violet-700">
-                <Sparkles className="h-2.5 w-2.5" /> Magic Layer
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#146ef5]">
+                <Layers className="h-2.5 w-2.5" /> Extracted
               </span>
             )}
           </div>
@@ -199,7 +200,7 @@ function Select<T extends string | number>({
           const raw = e.target.value
           onChange((typeof value === 'number' ? Number(raw) : raw) as T)
         }}
-        className="h-8 w-full appearance-none rounded-md border border-zinc-200 bg-white px-2 pr-7 text-[12px] text-zinc-800 outline-none focus:border-violet-400"
+        className="h-8 w-full appearance-none rounded-md border border-zinc-200 bg-white px-2 pr-7 text-[12px] text-zinc-800 outline-none focus:border-[#146ef5]"
         aria-label={label}
         style={style}
       >
@@ -220,17 +221,17 @@ function TextControls({ layer, updateText, palette, textRef, onRefine, onToGraph
   const fontDef = FONTS.find((f) => f.family === layer.fontFamily)
   const dir = effectiveDir(layer)
   const fillMode = layer.fillMode ?? 'solid'
-  const grad = layer.gradient ?? { from: '#6d28d9', to: '#db2777', angle: 90 }
+  const grad = layer.gradient ?? { from: '#146ef5', to: '#0ea5e9', angle: 90 }
   const hasMultipleLines = layer.text.includes('\n')
 
   return (
     <>
       <Section title="Text & Direction">
         {(layer.raster || hasMultipleLines) && (
-          <div className="space-y-2 rounded-lg border border-violet-100 bg-violet-50/60 p-2.5">
+          <div className="space-y-2 rounded-lg border border-blue-100 bg-blue-50/70 p-2.5">
             {layer.raster && (
-              <div className="flex gap-2 text-[11px] leading-snug text-violet-900">
-                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-600" />
+              <div className="flex gap-2 text-[11px] leading-snug text-slate-800">
+                <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#146ef5]" />
                 <span>Original glyphs preserved. Edit text, font, curve, or gradient to convert to live typography ({layer.fontFamily}).</span>
               </div>
             )}
@@ -264,7 +265,7 @@ function TextControls({ layer, updateText, palette, textRef, onRefine, onToGraph
             updateText({ text: e.target.value }, 'text-' + layer.id)
           }}
           style={{ fontFamily: dir === 'rtl' ? `"${layer.fontFamily}", "Noto Nastaliq Urdu", sans-serif` : undefined }}
-          className="w-full resize-none rounded-lg border border-zinc-200 px-3 py-2 text-[13px] leading-relaxed text-zinc-900 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+          className="w-full resize-none rounded-lg border border-zinc-200 px-3 py-2 text-[13px] leading-relaxed text-zinc-900 outline-none focus:border-[#146ef5] focus:ring-2 focus:ring-blue-100"
           aria-label="Text content"
         />
 
@@ -518,9 +519,9 @@ function ImageControls({ layer, update, palette, notify, onRefine, onReextract }
           height: fullH * (1 - t - b),
         }
       })
-      notify(`Smart cropped to ${ratio}`)
+      notify(`Focal cropped to ${ratio}`)
     } catch {
-      notify('Smart crop failed')
+      notify('Focal crop failed')
     } finally {
       setBusy(null)
     }
@@ -546,11 +547,11 @@ function ImageControls({ layer, update, palette, notify, onRefine, onReextract }
 
         <div className="grid grid-cols-2 gap-1.5">
           <Button onClick={() => upscale(2)} disabled={!!busy} className="h-8 text-[11px]">
-            {busy === 'upscale' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-violet-600" />}
+            {busy === 'upscale' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUpRight className="h-3.5 w-3.5 text-[#146ef5]" />}
             Upscale 2×
           </Button>
           <Button onClick={() => upscale(4)} disabled={!!busy} className="h-8 text-[11px]">
-            <Sparkles className="h-3.5 w-3.5 text-violet-600" />
+            <ArrowUpRight className="h-3.5 w-3.5 text-[#146ef5]" />
             Upscale 4×
           </Button>
         </div>
@@ -566,7 +567,7 @@ function ImageControls({ layer, update, palette, notify, onRefine, onReextract }
               }
             }}
             disabled={!!busy}
-            className="h-8 w-full border-violet-200 bg-violet-50 text-[11px] text-violet-800 hover:bg-violet-100"
+            className="h-8 w-full border-blue-200 bg-blue-50 text-[11px] text-[#0e58cc] hover:bg-blue-100"
           >
             {busy === 'reextract' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             Restore full cutout from original photo
@@ -586,7 +587,7 @@ function ImageControls({ layer, update, palette, notify, onRefine, onReextract }
         />
       </Section>
 
-      <Section title="Smart AI Crop">
+      <Section title="Focal Crop">
         <div className="grid grid-cols-4 gap-1.5">
           {['1:1', '4:5', '16:9', '9:16'].map((ratio) => (
             <Button key={ratio} onClick={() => smartCrop(ratio)} disabled={!!busy} className="h-8 px-1 text-[11px]">
@@ -601,13 +602,13 @@ function ImageControls({ layer, update, palette, notify, onRefine, onReextract }
         title="Recolor"
         action={
           a.tint ? (
-            <button className="text-[11px] font-medium text-violet-700 hover:underline" onClick={() => setAdjust({ tint: null })}>
+            <button className="text-[11px] font-medium text-[#146ef5] hover:underline" onClick={() => setAdjust({ tint: null })}>
               Reset
             </button>
           ) : null
         }
       >
-        <ColorField value={a.tint ?? '#7c3aed'} palette={palette} onChange={(v) => setAdjust({ tint: v }, 'tint')} />
+        <ColorField value={a.tint ?? '#146ef5'} palette={palette} onChange={(v) => setAdjust({ tint: v }, 'tint')} />
         <Toggle label="Preserve shading" checked={a.preserveShading} onChange={(v) => setAdjust({ preserveShading: v })} />
       </Section>
 
@@ -663,7 +664,7 @@ function ImageControls({ layer, update, palette, notify, onRefine, onReextract }
 function ShapeControls({ layer, update, palette }: Props & { layer: ShapeLayer }) {
   const set = (patch: Partial<ShapeLayer>, key?: string) => update((l) => (l.type === 'shape' ? { ...l, ...patch } : l), key)
   const useGrad = !!layer.gradient
-  const grad = layer.gradient ?? { from: '#6d28d9', to: '#db2777', angle: 135 }
+  const grad = layer.gradient ?? { from: '#146ef5', to: '#0ea5e9', angle: 135 }
   return (
     <Section title="Shape">
       <Segmented

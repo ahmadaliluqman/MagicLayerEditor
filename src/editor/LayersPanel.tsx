@@ -1,4 +1,4 @@
-import { Eye, EyeOff, GripVertical, Image as ImageIcon, Lock, LockOpen, Search, Shapes, Smile, Sparkles, Stamp, Type } from 'lucide-react'
+import { Eye, EyeOff, GripVertical, Image as ImageIcon, Lock, LockOpen, Search, Shapes, Smile, Stamp, Type } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { effectiveDir } from '../lib/text'
 import type { Layer } from '../lib/types'
@@ -46,7 +46,7 @@ export default function LayersPanel({ layers, selectedIds, onSelect, onHover, on
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter layers..."
-            className="h-7.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 pl-8 pr-2.5 text-[12px] text-zinc-800 outline-none focus:border-violet-400 focus:bg-white"
+            className="h-7.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 pl-8 pr-2.5 text-[12px] text-zinc-800 outline-none focus:border-[#146ef5] focus:bg-white"
           />
         </div>
       </div>
@@ -81,16 +81,16 @@ export default function LayersPanel({ layers, selectedIds, onSelect, onHover, on
               onMouseLeave={() => onHover(null)}
               onClick={(e) => onSelect(l.id, e.shiftKey || e.metaKey || e.ctrlKey)}
               className={`group relative flex h-10 cursor-pointer items-center gap-2 rounded-lg pl-1 pr-1.5 text-[13px] transition-colors ${
-                active ? 'bg-violet-50 text-violet-900' : 'text-zinc-700 hover:bg-zinc-50'
+                active ? 'bg-blue-50 text-blue-950' : 'text-zinc-700 hover:bg-zinc-50'
               } ${dragId === l.id ? 'opacity-40' : ''} ${!l.visible ? 'text-zinc-400' : ''}`}
             >
               {overIndex === visualIndex && dragId && dragId !== l.id && (
-                <span className="absolute inset-x-1 -top-px h-0.5 rounded bg-violet-500" />
+                <span className="absolute inset-x-1 -top-px h-0.5 rounded bg-[#146ef5]" />
               )}
               <GripVertical className="h-3.5 w-3.5 shrink-0 text-zinc-300 opacity-0 group-hover:opacity-100" />
               <span
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
-                  active ? 'border-violet-200 bg-white text-violet-600' : 'border-zinc-200 bg-white text-zinc-500'
+                  active ? 'border-blue-200 bg-white text-[#146ef5]' : 'border-zinc-200 bg-white text-zinc-500'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -99,7 +99,7 @@ export default function LayersPanel({ layers, selectedIds, onSelect, onHover, on
                 <input
                   autoFocus
                   defaultValue={l.name}
-                  className="h-7 min-w-0 flex-1 rounded border border-violet-300 bg-white px-1.5 text-[13px] outline-none"
+                  className="h-7 min-w-0 flex-1 rounded border border-[#146ef5] bg-white px-1.5 text-[13px] outline-none"
                   onClick={(e) => e.stopPropagation()}
                   onBlur={(e) => {
                     const name = e.target.value.trim()
@@ -119,7 +119,6 @@ export default function LayersPanel({ layers, selectedIds, onSelect, onHover, on
               {l.type === 'text' && effectiveDir(l) === 'rtl' && (
                 <span className="shrink-0 text-[9px] font-semibold text-emerald-700">RTL</span>
               )}
-              {l.detected && <Sparkles className="h-3 w-3 shrink-0 text-violet-400" aria-label="Magic Layer" />}
               <button
                 type="button"
                 aria-label={l.locked ? 'Unlock layer' : 'Lock layer'}

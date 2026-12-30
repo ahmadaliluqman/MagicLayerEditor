@@ -1,4 +1,4 @@
-import { Ban, Blend, ImagePlus, Paintbrush, Sparkles, Undo2 } from 'lucide-react'
+import { Ban, Blend, ImagePlus, Layers, Paintbrush, Undo2 } from 'lucide-react'
 import { useRef } from 'react'
 import { DESIGN_ELEMENTS } from '../lib/elements'
 import type { Background } from '../lib/types'
@@ -20,7 +20,7 @@ export default function BackgroundPanel({ bg, palette, hasSource, onChange, noti
   const modes = [
     ...(hasSource
       ? [
-          { mode: 'clean' as const, label: 'Reconstructed', desc: 'AI-filled behind layers', icon: Sparkles, thumb: bg.cleanSrc },
+          { mode: 'clean' as const, label: 'Clean plate', desc: 'Rebuilt behind layers', icon: Layers, thumb: bg.cleanSrc },
           { mode: 'original' as const, label: 'Original', desc: 'Untouched photo', icon: Undo2, thumb: bg.originalSrc },
         ]
       : []),
@@ -48,7 +48,7 @@ export default function BackgroundPanel({ bg, palette, hasSource, onChange, noti
                   onChange((b) => ({ ...b, mode: m.mode }))
                 }}
                 className={`overflow-hidden rounded-lg border text-left transition-colors ${
-                  active ? 'border-violet-500 ring-2 ring-violet-100' : 'border-zinc-200 hover:border-zinc-300'
+                  active ? 'border-[#146ef5] ring-2 ring-blue-100' : 'border-zinc-200 hover:border-zinc-300'
                 }`}
               >
                 <div
@@ -121,7 +121,7 @@ export default function BackgroundPanel({ bg, palette, hasSource, onChange, noti
       )}
       {bg.mode === 'image' && (
         <Section title="Image">
-          <button type="button" onClick={() => fileRef.current?.click()} className="text-[12px] font-medium text-violet-700 hover:underline">
+          <button type="button" onClick={() => fileRef.current?.click()} className="text-[12px] font-medium text-[#146ef5] hover:underline">
             Choose a different image
           </button>
         </Section>

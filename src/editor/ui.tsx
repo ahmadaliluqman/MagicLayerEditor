@@ -37,7 +37,7 @@ export function IconBtn({
       disabled={disabled}
       onClick={onClick}
       className={`inline-flex h-8 min-w-8 items-center justify-center rounded-md px-1.5 text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:pointer-events-none disabled:opacity-35 ${
-        active ? 'bg-violet-50 text-violet-700 hover:bg-violet-100 hover:text-violet-800' : ''
+        active ? 'bg-blue-50 text-blue-700 hover:bg-blue-100 hover:text-blue-800' : ''
       } ${className}`}
     >
       {children}
@@ -110,7 +110,7 @@ export function NumberField({
     else setText(String(round(value)))
   }
   return (
-    <label className="flex h-8 items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2 focus-within:border-violet-400 focus-within:ring-2 focus-within:ring-violet-100">
+    <label className="flex h-8 items-center gap-1.5 rounded-md border border-zinc-200 bg-white px-2 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
       <span className="w-3 shrink-0 text-[11px] font-medium text-zinc-400">{label}</span>
       <input
         className="w-full min-w-0 bg-transparent text-[12px] tabular-nums text-zinc-800 outline-none"
@@ -224,7 +224,7 @@ export function ColorField({
           </button>
         )}
         <input
-          className="h-8 w-full min-w-0 rounded-md border border-zinc-200 px-2 font-mono text-[12px] uppercase text-zinc-800 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+          className="h-8 w-full min-w-0 rounded-md border border-zinc-200 px-2 font-mono text-[12px] uppercase text-zinc-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
           value={hex}
           onChange={(e) => setHex(e.target.value)}
           onBlur={() => (/^#?[0-9a-f]{6}$/i.test(hex) ? onChange(hex.startsWith('#') ? hex : '#' + hex) : setHex(value))}
@@ -292,7 +292,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
         aria-checked={checked}
         aria-label={label}
         onClick={() => onChange(!checked)}
-        className={`relative h-5 w-9 rounded-full transition-colors ${checked ? 'bg-violet-600' : 'bg-zinc-300'}`}
+        className={`relative h-5 w-9 rounded-full transition-colors ${checked ? 'bg-[#146ef5]' : 'bg-zinc-300'}`}
       >
         <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${checked ? 'left-[18px]' : 'left-0.5'}`} />
       </button>

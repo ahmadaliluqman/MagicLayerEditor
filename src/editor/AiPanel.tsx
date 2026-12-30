@@ -1,9 +1,9 @@
-import { LayoutGrid, Loader2, RefreshCw, Sparkles, Type, Wand2 } from 'lucide-react'
+import { LayoutGrid, Loader2, Palette, PenTool, RefreshCw, Type, Wand2 } from 'lucide-react'
 import { useState } from 'react'
 import { svgToDataUrl } from '../lib/elements'
 import { CURATED_PAIRINGS, ensureFont } from '../lib/fonts'
 import { relayout, toLive } from '../lib/text'
-import { DEFAULT_ADJUST, uid, type Doc, type FontPairing, type ImageLayer, type Layer, type TextLayer } from '../lib/types'
+import { DEFAULT_ADJUST, uid, type Doc, type FontPairing, type Layer, type TextLayer } from '../lib/types'
 import { getImage } from './imaging'
 import { Button, Section } from './ui'
 
@@ -71,7 +71,7 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
       setLayouts(data.suggestions ?? [])
       if (!data.suggestions?.length) notify('No layout suggestions returned')
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'Could not fetch auto layout suggestions')
+      notify(e instanceof Error ? e.message : 'Could not fetch layout suggestions')
     } finally {
       setLoadingLayouts(false)
     }
@@ -140,7 +140,7 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
 
   const generateSvg = async (promptOverride?: string) => {
     const prompt = (promptOverride ?? genPrompt).trim()
-    if (!prompt) return notify('Describe the vector graphic or sticker you want')
+    if (!prompt) return notify('Describe the vector shape or badge you want')
     setGenerating(true)
     try {
       const res = await fetch('/api/ai/generate-element', {
@@ -152,7 +152,7 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
       if (!res.ok) throw new Error(data.error || 'Generation failed')
       setGenPreview({ name: data.name || prompt.slice(0, 24), svg: data.svg })
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'Could not generate artwork')
+      notify(e instanceof Error ? e.message : 'Could not build vector artwork')
     } finally {
       setGenerating(false)
     }
@@ -186,7 +186,7 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
 
   const restyleImage = async () => {
     if (!selectedLayer || selectedLayer.type !== 'image') return
-    if (!restylePrompt.trim()) return notify('Describe the color grade or mood')
+    if (!restylePrompt.trim()) return notify('Describe the color grade or look')
     setRestyling(true)
     try {
       const res = await fetch('/api/ai/generate-element', {
@@ -215,9 +215,9 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
             : l,
         ),
       }))
-      notify(`Applied "${data.styleName || 'AI Restyle'}"`)
+      notify(`Applied "${data.styleName || 'Color Grade'}"`)
     } catch (e) {
-      notify(e instanceof Error ? e.message : 'Restyle failed')
+      notify(e instanceof Error ? e.message : 'Color grade failed')
     } finally {
       setRestyling(false)
     }
@@ -227,32 +227,32 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
     <div>
       <div className="border-b border-zinc-100 p-4">
         <div className="flex items-center gap-2">
-          <Sparkles className="h-4 w-4 text-violet-600" />
-          <h2 className="text-[13px] font-semibold text-zinc-900">Magic AI Studio</h2>
+          <Wand2 className="h-4 w-4 text-[#146ef5]" />
+          <h2 className="text-[13px] font-semibold text-zinc-900">Smart Tools</h2>
         </div>
-        <p className="mt-1 text-[12px] text-zinc-500">Free-tier AI layout, typography, vector graphics & detection repair.</p>
+        <p className="mt-1 text-[12px] text-zinc-500">Layout arrangement, typography pairing, vector builder & detection repair.</p>
       </div>
 
       {hasSource && (
-        <Section title="Correct Magic Layer Detection">
+        <Section title="Refine Layer Detection">
           <textarea
             rows={2}
             value={hint}
             onChange={(e) => setHint(e.target.value)}
-            placeholder="Optional hint: e.g. Keep the portrait whole and group the Urdu headline"
-            className="w-full resize-none rounded-lg border border-zinc-200 px-2.5 py-2 text-[12px] text-zinc-800 outline-none focus:border-violet-400"
+            placeholder="Optional note: e.g. Keep the portrait whole and group the Urdu headline"
+            className="w-full resize-none rounded-lg border border-zinc-200 px-2.5 py-2 text-[12px] text-zinc-800 outline-none focus:border-[#146ef5]"
           />
           <Button onClick={handleRescan} disabled={rescanning} className="w-full">
             {rescanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-            {rescanning ? 'Re-scanning with AI...' : 'Re-scan with AI Vision'}
+            {rescanning ? 'Re-analyzing layers...' : 'Re-analyze Layers'}
           </Button>
         </Section>
       )}
 
-      <Section title="Auto Layout Suggestions">
+      <Section title="Auto Arrange">
         <Button onClick={fetchLayouts} disabled={loadingLayouts} className="w-full">
           {loadingLayouts ? <Loader2 className="h-4 w-4 animate-spin" /> : <LayoutGrid className="h-4 w-4" />}
-          {loadingLayouts ? 'Analyzing composition...' : 'Suggest 3 Pro Layouts'}
+          {loadingLayouts ? 'Arranging composition...' : 'Suggest 3 Compositions'}
         </Button>
         {layouts.length > 0 && (
           <div className="space-y-2">
@@ -261,7 +261,7 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
                 key={s.name}
                 type="button"
                 onClick={() => applyLayout(s)}
-                className="w-full rounded-lg border border-zinc-200 p-2.5 text-left transition-colors hover:border-violet-400 hover:bg-violet-50/40"
+                className="w-full rounded-lg border border-zinc-200 p-2.5 text-left transition-colors hover:border-[#146ef5] hover:bg-blue-50/40"
               >
                 <div className="text-[12px] font-semibold text-zinc-900">{s.name}</div>
                 <div className="mt-0.5 text-[11px] leading-snug text-zinc-500">{s.rationale}</div>
@@ -271,21 +271,21 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
         )}
       </Section>
 
-      <Section title="Generative Vector Artwork">
+      <Section title="Vector & Badge Builder">
         <div className="flex gap-1.5">
           <input
             value={genPrompt}
             onChange={(e) => setGenPrompt(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && generateSvg()}
             placeholder="e.g. Gold crescent crest badge"
-            className="h-9 min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 text-[12px] text-zinc-800 outline-none focus:border-violet-400"
+            className="h-9 min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 text-[12px] text-zinc-800 outline-none focus:border-[#146ef5]"
           />
           <Button variant="primary" onClick={() => generateSvg()} disabled={generating} className="px-3">
-            {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+            {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <PenTool className="h-4 w-4" />}
           </Button>
         </div>
         <div className="flex flex-wrap gap-1">
-          {['Golden Eid Crescent', 'Botanical Wreath', 'Retro Burst Badge', 'Modern Geometric Frame'].map((chip) => (
+          {['Golden Eid Crescent', 'Botanical Wreath', 'Retro Burst Badge', 'Geometric Frame'].map((chip) => (
             <button
               key={chip}
               type="button"
@@ -293,14 +293,14 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
                 setGenPrompt(chip)
                 generateSvg(chip)
               }}
-              className="rounded-md bg-zinc-100 px-2 py-1 text-[10px] font-medium text-zinc-600 hover:bg-violet-50 hover:text-violet-700"
+              className="rounded-md bg-zinc-100 px-2 py-1 text-[10px] font-medium text-zinc-600 hover:bg-blue-50 hover:text-blue-700"
             >
               {chip}
             </button>
           ))}
         </div>
         {genPreview && (
-          <div className="rounded-lg border border-violet-200 bg-violet-50/40 p-2.5">
+          <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2.5">
             <div className="flex h-28 items-center justify-center rounded-md bg-white p-2">
               <img src={svgToDataUrl(genPreview.svg)} alt={genPreview.name} className="max-h-full max-w-full object-contain" />
             </div>
@@ -312,26 +312,26 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
       </Section>
 
       {selectedLayer?.type === 'image' && (
-        <Section title="AI Image Color Restyle">
+        <Section title="Color Grade">
           <div className="flex gap-1.5">
             <input
               value={restylePrompt}
               onChange={(e) => setRestylePrompt(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && restyleImage()}
-              placeholder="Warm sunset, crisp noir, pastel..."
-              className="h-9 min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 text-[12px] text-zinc-800 outline-none focus:border-violet-400"
+              placeholder="Warm film, crisp noir, pastel..."
+              className="h-9 min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 text-[12px] text-zinc-800 outline-none focus:border-[#146ef5]"
             />
             <Button variant="primary" onClick={restyleImage} disabled={restyling} className="px-3">
-              {restyling ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              {restyling ? <Loader2 className="h-4 w-4 animate-spin" /> : <Palette className="h-4 w-4" />}
             </Button>
           </div>
         </Section>
       )}
 
-      <Section title="Font Pairing Suggestions">
+      <Section title="Font Pairings">
         <Button onClick={fetchFontPairings} disabled={loadingFonts} className="w-full">
           {loadingFonts ? <Loader2 className="h-4 w-4 animate-spin" /> : <Type className="h-4 w-4" />}
-          {loadingFonts ? 'Matching typography...' : 'Get AI Font Pairings'}
+          {loadingFonts ? 'Matching fonts...' : 'Suggest Font Pairings'}
         </Button>
         <div className="space-y-1.5">
           {(pairings.length > 0 ? pairings : CURATED_PAIRINGS.map((p) => ({ headingFont: p.heading, bodyFont: p.body, mood: p.name }))).map((p, idx) => (
@@ -339,7 +339,7 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
               key={`${p.headingFont}-${idx}`}
               type="button"
               onClick={() => applyPairing(p.headingFont, p.bodyFont)}
-              className="w-full rounded-lg border border-zinc-200 px-2.5 py-2 text-left transition-colors hover:border-violet-400 hover:bg-violet-50/40"
+              className="w-full rounded-lg border border-zinc-200 px-2.5 py-2 text-left transition-colors hover:border-[#146ef5] hover:bg-blue-50/40"
             >
               <div className="text-[12px] font-semibold text-zinc-900">
                 {p.headingFont} + {p.bodyFont}

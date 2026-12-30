@@ -330,7 +330,7 @@ export default function MaskEditor({ layer, originalSrc, onApply, onClose }: Pro
                     disabled={disabled}
                     onClick={() => setTool(t.id)}
                     className={`flex flex-col items-center gap-1 rounded-lg border px-2 py-2.5 text-[11px] font-medium transition-colors disabled:opacity-35 ${
-                      tool === t.id ? 'border-violet-400 bg-violet-50 text-violet-800' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+                      tool === t.id ? 'border-[#146ef5] bg-blue-50 text-[#0e58cc]' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
                     }`}
                   >
                     <t.icon className="h-4 w-4" />

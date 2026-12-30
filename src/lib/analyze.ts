@@ -10,9 +10,9 @@ import { drawableToRaster, inpaint, loadImage, nextFrame, rasterToCanvas, type B
 
 export const STEPS = [
   'Preparing high-res canvas',
-  'AI Vision & multilingual text recognition',
+  'Reading multilingual text & scripts',
   'Grouping & typography matching',
-  'Cohesive object & photo separation',
+  'Separating subjects & graphics',
   'Reconstructing overlapping backgrounds',
   'Exact-fit layer compositing',
 ] as const
@@ -374,8 +374,8 @@ export async function analyzeImage(
       console.warn('AI analyze unavailable, using local CV fallback:', e)
       const msg = e instanceof Error ? e.message : ''
       note = msg.includes('not configured')
-        ? 'AI key is not set yet, so Strata ran in offline local mode. Add GEMINI_API_KEY in Settings > Secrets for Urdu/multilingual & AI object intelligence.'
-        : 'AI vision was temporarily unreachable, so Strata ran in local mode. You can re-run AI Scan inside the studio anytime.'
+        ? 'Running in offline separation mode. Connect your vision key in Settings > Secrets for Urdu/multilingual & dense poster extraction.'
+        : 'Enhanced detection was temporarily unreachable, so Strata used local layer separation. You can re-analyze inside the editor anytime.'
     }
   }
 

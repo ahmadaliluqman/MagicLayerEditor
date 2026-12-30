@@ -73,7 +73,7 @@ export default function ElementsPanel({ doc, onAdd, onUpdateBg, notify }: Props)
       opacity: 1,
       visible: true,
       locked: false,
-      fill: '#6d28d9',
+      fill: '#146ef5',
       stroke: '#18181b',
       strokeWidth: 0,
       cornerRadius: shape === 'rect' ? Math.round(s * 0.08) : shape === 'pill' ? h / 2 : 0,
@@ -124,7 +124,7 @@ export default function ElementsPanel({ doc, onAdd, onUpdateBg, notify }: Props)
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search arrows, stickers, frames..."
-            className="h-8 w-full rounded-lg border border-zinc-200 bg-zinc-50 pl-8 pr-3 text-[12px] text-zinc-800 outline-none focus:border-violet-400 focus:bg-white"
+            className="h-8 w-full rounded-lg border border-zinc-200 bg-zinc-50 pl-8 pr-3 text-[12px] text-zinc-800 outline-none focus:border-[#146ef5] focus:bg-white"
           />
         </div>
         <div className="mt-2.5 flex flex-wrap gap-1">
@@ -154,7 +154,7 @@ export default function ElementsPanel({ doc, onAdd, onUpdateBg, notify }: Props)
                   type="button"
                   title={s.label}
                   onClick={() => addShape(s.kind, s.label)}
-                  className="flex flex-col items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white py-2.5 text-zinc-700 transition-colors hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+                  className="flex flex-col items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white py-2.5 text-zinc-700 transition-colors hover:border-[#146ef5] hover:bg-blue-50/40 hover:text-blue-700"
                 >
                   <s.icon className={`h-4 w-4 ${s.kind === 'pill' ? 'scale-x-125' : ''}`} />
                   <span className="text-[10px] font-medium">{s.label}</span>
@@ -175,7 +175,7 @@ export default function ElementsPanel({ doc, onAdd, onUpdateBg, notify }: Props)
                   key={el.id}
                   type="button"
                   onClick={() => addDesignElement(el)}
-                  className="group flex flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white text-left transition-colors hover:border-violet-400 hover:shadow-sm"
+                  className="group flex flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white text-left transition-colors hover:border-[#146ef5] hover:shadow-sm"
                 >
                   <div className="flex h-20 w-full items-center justify-center bg-zinc-50/70 p-2">
                     {el.kind === 'gradient' && el.gradient ? (

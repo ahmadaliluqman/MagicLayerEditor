@@ -9,7 +9,7 @@
   }
 
   :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
-    outline: 2px solid #7c3aed;
+    outline: 2px solid #146ef5;
     outline-offset: 2px;
   }
 
@@ -35,8 +35,8 @@
 }
 
 .canvas-grid {
-  background-color: #eef0f4;
-  background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+  background-color: #f1f3f6;
+  background-image: radial-gradient(#d0d5dd 1px, transparent 1px);
   background-size: 20px 20px;
 }
 
@@ -54,7 +54,7 @@
   appearance: none;
   height: 4px;
   border-radius: 999px;
-  background: linear-gradient(to right, #7c3aed var(--pct, 0%), #e4e4e7 var(--pct, 0%));
+  background: linear-gradient(to right, #146ef5 var(--pct, 0%), #e4e4e7 var(--pct, 0%));
   cursor: pointer;
 }
 .range::-webkit-slider-thumb {

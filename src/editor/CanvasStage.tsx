@@ -5,7 +5,7 @@ import { cssFont, effectiveDir, fontStyleOf } from '../lib/text'
 import { displayText, type Background, type Doc, type ImageLayer, type Layer, type ShapeLayer, type TextLayer } from '../lib/types'
 import { processImage, useImage } from './imaging'
 
-const ACCENT = '#6D28D9'
+const ACCENT = '#146ef5'
 
 type Props = {
   doc: Doc
@@ -270,7 +270,7 @@ export default function CanvasStage(p: Props) {
             y={Math.min(marquee.y0, marquee.y1)}
             width={Math.abs(marquee.x1 - marquee.x0)}
             height={Math.abs(marquee.y1 - marquee.y0)}
-            fill="rgba(109,40,217,0.08)"
+            fill="rgba(20,110,245,0.08)"
             stroke={ACCENT}
             strokeWidth={1 / zoom}
             listening={false}

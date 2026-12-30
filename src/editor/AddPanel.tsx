@@ -1,4 +1,4 @@
-import { ImagePlus, Sparkles, Type, Upload } from 'lucide-react'
+import { ImagePlus, Type, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { CURATED_PAIRINGS, ensureFont, registerCustomFont } from '../lib/fonts'
 import { measureText } from '../lib/text'
@@ -36,7 +36,7 @@ const PRESETS: {
     size: 0.08,
     weight: 800,
     family: 'Montserrat',
-    cls: 'text-[18px] font-extrabold text-violet-700',
+    cls: 'text-[18px] font-extrabold text-blue-700',
     text: 'STUDIO EDITION',
     fillMode: 'gradient',
     gradient: { from: '#6d28d9', to: '#db2777', angle: 90 },
@@ -234,7 +234,7 @@ export default function AddPanel({ doc, mode = 'both', onAdd, onCommit, notify }
         <>
           <div className="border-b border-zinc-100 px-4 py-4">
             <div className="flex items-center gap-2">
-              <Type className="h-4 w-4 text-violet-600" />
+              <Type className="h-4 w-4 text-[#146ef5]" />
               <h2 className="text-[13px] font-semibold text-zinc-900">Typography & Urdu RTL</h2>
             </div>
             <p className="mt-0.5 text-[12px] text-zinc-500">Add headings, curved badges, gradient titles, or Urdu Nastaliq text.</p>
@@ -248,7 +248,7 @@ export default function AddPanel({ doc, mode = 'both', onAdd, onCommit, notify }
                   type="button"
                   onClick={() => addText(pr)}
                   dir={pr.dir}
-                  className={`block w-full rounded-lg border border-zinc-200 px-3 py-2.5 text-left text-zinc-900 transition-colors hover:border-violet-300 hover:bg-violet-50/40 ${pr.cls}`}
+                  className={`block w-full rounded-lg border border-zinc-200 px-3 py-2.5 text-left text-zinc-900 transition-colors hover:border-[#146ef5] hover:bg-blue-50/40 ${pr.cls}`}
                   style={{ fontFamily: `"${pr.family}"` }}
                 >
                   {pr.label}
@@ -264,7 +264,7 @@ export default function AddPanel({ doc, mode = 'both', onAdd, onCommit, notify }
                   key={p.name}
                   type="button"
                   onClick={() => addPairing(p)}
-                  className="w-full rounded-lg border border-zinc-200 p-2.5 text-left transition-colors hover:border-violet-300 hover:bg-violet-50/40"
+                  className="w-full rounded-lg border border-zinc-200 p-2.5 text-left transition-colors hover:border-[#146ef5] hover:bg-blue-50/40"
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-[12px] font-semibold text-zinc-900">{p.name}</span>
@@ -304,7 +304,7 @@ export default function AddPanel({ doc, mode = 'both', onAdd, onCommit, notify }
           {mode === 'uploads' && (
             <div className="border-b border-zinc-100 px-4 py-4">
               <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-violet-600" />
+                <ImagePlus className="h-4 w-4 text-[#146ef5]" />
                 <h2 className="text-[13px] font-semibold text-zinc-900">Uploads & Assets</h2>
               </div>
               <p className="mt-0.5 text-[12px] text-zinc-500">Insert photos, transparent logos, or SVG graphics onto the canvas.</p>
@@ -314,9 +314,9 @@ export default function AddPanel({ doc, mode = 'both', onAdd, onCommit, notify }
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="flex w-full flex-col items-center gap-1.5 rounded-xl border-2 border-dashed border-zinc-300 px-3 py-7 text-[12px] text-zinc-600 transition-colors hover:border-violet-400 hover:bg-violet-50/50"
+              className="flex w-full flex-col items-center gap-1.5 rounded-xl border-2 border-dashed border-zinc-300 px-3 py-7 text-[12px] text-zinc-600 transition-colors hover:border-[#146ef5] hover:bg-blue-50/40"
             >
-              <ImagePlus className="h-6 w-6 text-violet-600" />
+              <ImagePlus className="h-6 w-6 text-[#146ef5]" />
               <span className="font-semibold text-zinc-800">Upload image or logo</span>
               <span>PNG, JPG, WebP or SVG</span>
             </button>

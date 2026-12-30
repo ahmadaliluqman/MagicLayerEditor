@@ -2,6 +2,7 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  ArrowUpRight,
   Copy,
   Crop,
   Eraser,
@@ -13,7 +14,6 @@ import {
   Plus,
   RefreshCw,
   Scissors,
-  Sparkles,
   Trash2,
   Underline,
 } from 'lucide-react'
@@ -65,7 +65,7 @@ export default function ContextToolbar({
           <button
             type="button"
             onClick={onOpenResize}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 font-medium text-zinc-800 hover:bg-zinc-100"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 font-mono text-[11px] font-medium text-zinc-800 hover:bg-zinc-100"
           >
             {Math.round(doc.width)} × {Math.round(doc.height)} px
           </button>
@@ -74,10 +74,10 @@ export default function ContextToolbar({
         <button
           type="button"
           onClick={onOpenAiLayout}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md bg-violet-50 px-2.5 font-medium text-violet-700 hover:bg-violet-100"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 font-medium text-blue-700 hover:bg-blue-100"
         >
           <LayoutGrid className="h-3.5 w-3.5" />
-          Auto Layout AI
+          Auto Arrange
         </button>
       </div>
     )
@@ -107,7 +107,7 @@ export default function ContextToolbar({
           aria-label="Quick font"
           value={layer.fontFamily}
           onChange={(e) => onUpdateText({ fontFamily: e.target.value })}
-          className="h-7 max-w-[160px] rounded-md border border-zinc-200 bg-white px-2 text-[12px] font-medium text-zinc-800 outline-none focus:border-violet-400"
+          className="h-7 max-w-[160px] rounded-md border border-zinc-200 bg-white px-2 text-[12px] font-medium text-zinc-800 outline-none focus:border-[#146ef5]"
         >
           {FONTS.map((f) => (
             <option key={f.family} value={f.family}>
@@ -165,7 +165,7 @@ export default function ContextToolbar({
           type="button"
           onClick={() => onUpdateText({ dir: dir === 'rtl' ? 'ltr' : 'rtl', align: dir === 'rtl' ? 'left' : 'right', letterSpacing: 0 })}
           className={`h-7 rounded-md border px-2 text-[11px] font-semibold ${
-            dir === 'rtl' ? 'border-violet-300 bg-violet-50 text-violet-700' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+            dir === 'rtl' ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
           }`}
           title="Toggle Right-to-Left (Urdu/Arabic) direction"
         >
@@ -176,7 +176,7 @@ export default function ContextToolbar({
           type="button"
           onClick={() => onUpdateText({ curve: (layer.curve ?? 0) === 0 ? 35 : 0 })}
           className={`h-7 rounded-md border px-2 text-[11px] font-medium ${
-            (layer.curve ?? 0) !== 0 ? 'border-violet-300 bg-violet-50 text-violet-700' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+            (layer.curve ?? 0) !== 0 ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
           }`}
         >
           Curve
@@ -220,7 +220,7 @@ export default function ContextToolbar({
           onClick={() => run('up', () => onUpscale(layer, 2))}
           className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
         >
-          {busy === 'up' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-violet-600" />}
+          {busy === 'up' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUpRight className="h-3.5 w-3.5 text-[#146ef5]" />}
           Upscale 2×
         </button>
         <button
@@ -230,7 +230,7 @@ export default function ContextToolbar({
           className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
         >
           {busy === 'crop' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Crop className="h-3.5 w-3.5" />}
-          Smart Crop
+          Focal Crop
         </button>
         <button
           type="button"
@@ -245,7 +245,7 @@ export default function ContextToolbar({
             type="button"
             disabled={!!busy}
             onClick={() => run('reex', () => onReextract(layer))}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-violet-200 bg-violet-50 px-2.5 text-[11px] font-medium text-violet-700 hover:bg-violet-100 disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50"
           >
             {busy === 'reex' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             Re-extract
@@ -272,7 +272,7 @@ export default function ContextToolbar({
       <label className="relative h-7 w-7 cursor-pointer overflow-hidden rounded-md border border-zinc-200" style={{ background: layer.fill }} title="Shape fill">
         <input
           type="color"
-          value={/^#[0-9a-f]{6}$/i.test(layer.fill) ? layer.fill : '#6d28d9'}
+          value={/^#[0-9a-f]{6}$/i.test(layer.fill) ? layer.fill : '#146ef5'}
           onChange={(e) => onUpdateLayer((l) => (l.type === 'shape' ? { ...l, fill: e.target.value, gradient: null } : l), 'fill')}
           className="absolute inset-0 cursor-pointer opacity-0"
         />
