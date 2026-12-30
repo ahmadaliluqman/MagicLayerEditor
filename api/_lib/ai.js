@@ -15,11 +15,6 @@ const DEFAULT_FONTS = [
   'Amiri',
 ]
 
-export type ApiResult = {
-  status: number
-  body: Record<string, unknown>
-}
-
 export function getAiClient() {
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
   if (!apiKey) return null
@@ -33,23 +28,33 @@ export function isAiConfigured() {
   return Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)
 }
 
-function parseDataUrl(dataUrl: string): { mimeType: string; data: string } | null {
+export function parseJsonBody(rawBody) {
+  if (!rawBody) return {}
+  if (typeof rawBody === 'string') {
+    try {
+      return JSON.parse(rawBody || '{}')
+    } catch {
+      return {}
+    }
+  }
+  if (typeof rawBody === 'object') return rawBody
+  return {}
+}
+
+function parseDataUrl(dataUrl) {
   const m = /^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/.exec(dataUrl)
   if (!m) return null
   return { mimeType: m[1], data: m[2] }
 }
 
-function extractInteractionText(interaction: {
-  output_text?: string
-  steps?: { type?: string; content?: { type?: string; text?: string }[] }[]
-}): string | undefined {
-  if (interaction.output_text && interaction.output_text.trim()) return interaction.output_text
-  if (Array.isArray(interaction.steps)) {
+function extractInteractionText(interaction) {
+  if (interaction?.output_text && interaction.output_text.trim()) return interaction.output_text
+  if (Array.isArray(interaction?.steps)) {
     let joined = ''
     for (const step of interaction.steps) {
-      if (step.type === 'model_output' && Array.isArray(step.content)) {
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
         for (const c of step.content) {
-          if (c.type === 'text' && c.text) joined += c.text
+          if (c?.type === 'text' && c.text) joined += c.text
         }
       }
     }
@@ -58,16 +63,16 @@ function extractInteractionText(interaction: {
   return undefined
 }
 
-function safeJsonParse<T>(raw: string | undefined, fallback: T): T {
+function safeJsonParse(raw, fallback) {
   if (!raw) return fallback
   const stripped = raw.trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim()
   try {
-    return JSON.parse(stripped) as T
+    return JSON.parse(stripped)
   } catch {
     const match = /([\[{][\s\S]*[\]}])/.exec(stripped)
     if (match) {
       try {
-        return JSON.parse(match[1]) as T
+        return JSON.parse(match[1])
       } catch {
         return fallback
       }
@@ -76,8 +81,8 @@ function safeJsonParse<T>(raw: string | undefined, fallback: T): T {
   }
 }
 
-function sanitizeSvg(svg: string): string {
-  const trimmed = svg.trim()
+function sanitizeSvg(svg) {
+  const trimmed = String(svg || '').trim()
   const match = /<svg[\s\S]*<\/svg>/i.exec(trimmed)
   if (!match) return ''
   return match[0]
@@ -86,7 +91,7 @@ function sanitizeSvg(svg: string): string {
     .replace(/javascript:/gi, '')
 }
 
-function formatGeminiError(err: unknown, fallbackMsg: string): ApiResult {
+function formatGeminiError(err, fallbackMsg) {
   const msg = err instanceof Error ? err.message : String(err || fallbackMsg)
   if (msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED') || msg.includes('403') || msg.includes('401')) {
     return {
@@ -101,7 +106,7 @@ function formatGeminiError(err: unknown, fallbackMsg: string): ApiResult {
     return {
       status: 429,
       body: {
-        error: 'Gemini API rate limit or quota reached. Try again shortly or verify quota in Settings > Secrets.',
+        error: 'Gemini API rate limit or quota reached. Try again shortly or verify quota.',
         code: 'RATE_LIMITED',
       },
     }
@@ -118,8 +123,8 @@ function formatGeminiError(err: unknown, fallbackMsg: string): ApiResult {
   return { status: 500, body: { error: msg || fallbackMsg } }
 }
 
-async function runWithRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
-  let lastErr: unknown
+async function runWithRetry(fn, retries = 2) {
+  let lastErr
   for (let i = 0; i <= retries; i++) {
     try {
       return await fn()
@@ -135,7 +140,7 @@ async function runWithRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
   throw lastErr
 }
 
-function parseAspectRatio(targetRatio: unknown): number {
+function parseAspectRatio(targetRatio) {
   if (typeof targetRatio === 'number' && Number.isFinite(targetRatio) && targetRatio > 0) return targetRatio
   if (typeof targetRatio === 'string') {
     const parts = targetRatio.split(':').map(Number)
@@ -148,7 +153,7 @@ function parseAspectRatio(targetRatio: unknown): number {
   return 1
 }
 
-export async function handleAnalyze(payload: Record<string, unknown>): Promise<ApiResult> {
+export async function handleAnalyze(payload) {
   const ai = getAiClient()
   if (!ai) {
     return {
@@ -160,12 +165,7 @@ export async function handleAnalyze(payload: Record<string, unknown>): Promise<A
     }
   }
 
-  const { image, width, height, hint } = payload as {
-    image?: string
-    width?: number
-    height?: number
-    hint?: string
-  }
+  const { image, width, height, hint } = payload || {}
   if (!image || typeof image !== 'string') {
     return { status: 400, body: { error: 'Image payload is required.' } }
   }
@@ -270,7 +270,7 @@ export async function handleAnalyze(payload: Record<string, unknown>): Promise<A
       }),
     )
 
-    const result = safeJsonParse<Record<string, unknown> | null>(extractInteractionText(interaction), null)
+    const result = safeJsonParse(extractInteractionText(interaction), null)
     if (!result) return { status: 502, body: { error: 'Gemini returned an unexpected format.' } }
     return { status: 200, body: result }
   } catch (err) {
@@ -279,17 +279,13 @@ export async function handleAnalyze(payload: Record<string, unknown>): Promise<A
   }
 }
 
-export async function handleLayout(payload: Record<string, unknown>): Promise<ApiResult> {
+export async function handleLayout(payload) {
   const ai = getAiClient()
   if (!ai) {
     return { status: 503, body: { error: 'Gemini API key is not configured. Check Settings > Secrets.', code: 'NO_API_KEY' } }
   }
 
-  const { width, height, layers } = payload as {
-    width?: number
-    height?: number
-    layers?: { id: string; type: string; name: string; x: number; y: number; width: number; height: number; text?: string }[]
-  }
+  const { width, height, layers } = payload || {}
   if (!width || !height || !Array.isArray(layers)) {
     return { status: 400, body: { error: 'Invalid canvas payload.' } }
   }
@@ -339,10 +335,7 @@ export async function handleLayout(payload: Record<string, unknown>): Promise<Ap
         },
       }),
     )
-    const parsed = safeJsonParse<{ suggestions?: { name?: string; title?: string; rationale: string; placements: unknown[] }[] }>(
-      extractInteractionText(interaction),
-      { suggestions: [] },
-    )
+    const parsed = safeJsonParse(extractInteractionText(interaction), { suggestions: [] })
     const suggestions = (parsed.suggestions ?? []).map((s) => ({
       name: s.name || s.title || 'Balanced Layout',
       title: s.name || s.title || 'Balanced Layout',
@@ -356,20 +349,15 @@ export async function handleLayout(payload: Record<string, unknown>): Promise<Ap
   }
 }
 
-export async function handleFonts(payload: Record<string, unknown>): Promise<ApiResult> {
+export async function handleFonts(payload) {
   const ai = getAiClient()
   if (!ai) {
     return { status: 503, body: { error: 'Gemini API key is not configured. Check Settings > Secrets.', code: 'NO_API_KEY' } }
   }
 
-  const { text, sampleText, mood, availableFonts } = payload as {
-    text?: string
-    sampleText?: string
-    mood?: string
-    availableFonts?: string[]
-  }
+  const { text, sampleText, mood, availableFonts } = payload || {}
   const fontList = Array.isArray(availableFonts) && availableFonts.length > 0 ? availableFonts : DEFAULT_FONTS
-  const sample = (text || sampleText || 'Design Poster').trim()
+  const sample = String(text || sampleText || 'Design Poster').trim()
 
   try {
     const interaction = await runWithRetry(() =>
@@ -402,10 +390,7 @@ export async function handleFonts(payload: Record<string, unknown>): Promise<Api
         },
       }),
     )
-    const parsed = safeJsonParse<{ pairings?: { headingFont?: string; bodyFont?: string; heading?: string; body?: string; mood?: string; note?: string }[] }>(
-      extractInteractionText(interaction),
-      { pairings: [] },
-    )
+    const parsed = safeJsonParse(extractInteractionText(interaction), { pairings: [] })
     const pairings = (parsed.pairings ?? []).map((p) => ({
       headingFont: p.headingFont || p.heading || 'Playfair Display',
       bodyFont: p.bodyFont || p.body || 'Plus Jakarta Sans',
@@ -418,13 +403,13 @@ export async function handleFonts(payload: Record<string, unknown>): Promise<Api
   }
 }
 
-export async function handleSmartCrop(payload: Record<string, unknown>): Promise<ApiResult> {
+export async function handleSmartCrop(payload) {
   const ai = getAiClient()
   if (!ai) {
     return { status: 503, body: { error: 'Gemini API key is not configured. Check Settings > Secrets.', code: 'NO_API_KEY' } }
   }
 
-  const { image, targetRatio } = payload as { image?: string; targetRatio?: unknown }
+  const { image, targetRatio } = payload || {}
   if (!image || typeof image !== 'string') return { status: 400, body: { error: 'Image is required.' } }
   const parsed = parseDataUrl(image)
   if (!parsed) return { status: 400, body: { error: 'Invalid image format.' } }
@@ -457,10 +442,7 @@ export async function handleSmartCrop(payload: Record<string, unknown>): Promise
         },
       }),
     )
-    const result = safeJsonParse<{ focalBox?: number[]; subjectBox?: number[]; label?: string }>(
-      extractInteractionText(interaction),
-      { focalBox: [120, 120, 880, 880], label: 'Subject' },
-    )
+    const result = safeJsonParse(extractInteractionText(interaction), { focalBox: [120, 120, 880, 880], label: 'Subject' })
     const box = result.focalBox ?? result.subjectBox ?? [120, 120, 880, 880]
     return { status: 200, body: { focalBox: box, subjectBox: box, label: result.label || 'Subject' } }
   } catch (err) {
@@ -469,18 +451,13 @@ export async function handleSmartCrop(payload: Record<string, unknown>): Promise
   }
 }
 
-export async function handleGenerateElement(payload: Record<string, unknown>): Promise<ApiResult> {
+export async function handleGenerateElement(payload) {
   const ai = getAiClient()
   if (!ai) {
     return { status: 503, body: { error: 'Gemini API key is not configured. Check Settings > Secrets.', code: 'NO_API_KEY' } }
   }
 
-  const { prompt, mode, palette, image } = payload as {
-    prompt?: string
-    mode?: string
-    palette?: string[]
-    image?: string
-  }
+  const { prompt, mode, palette, image } = payload || {}
   if (!prompt || typeof prompt !== 'string') return { status: 400, body: { error: 'Prompt is required.' } }
 
   try {
@@ -489,8 +466,8 @@ export async function handleGenerateElement(payload: Record<string, unknown>): P
       const textPrompt = `The user wants to apply a color grade / visual look to an image layer: "${prompt}". Provide exact numeric color grading parameters: hue (-180..180), saturation (-100..100), brightness (-100..100), contrast (-100..100), blur (0..10), optional tint hex (#RRGGBB or empty string), and preserveShading (boolean).`
       const input = parsedImg
         ? [
-            { type: 'image' as const, mime_type: parsedImg.mimeType, data: parsedImg.data },
-            { type: 'text' as const, text: textPrompt },
+            { type: 'image', mime_type: parsedImg.mimeType, data: parsedImg.data },
+            { type: 'text', text: textPrompt },
           ]
         : textPrompt
 
@@ -520,12 +497,12 @@ export async function handleGenerateElement(payload: Record<string, unknown>): P
           },
         }),
       )
-      const data = safeJsonParse<Record<string, unknown>>(extractInteractionText(interaction), {})
+      const data = safeJsonParse(extractInteractionText(interaction), {})
       const tint = typeof data.tint === 'string' && /^#[0-9a-f]{6}$/i.test(data.tint) ? data.tint : null
       return {
         status: 200,
         body: {
-          styleName: (data.styleName as string) || 'Color Grade',
+          styleName: data.styleName || 'Color Grade',
           adjust: {
             hue: Number(data.hue) || 0,
             saturation: Number(data.saturation) || 0,
@@ -560,7 +537,7 @@ export async function handleGenerateElement(payload: Record<string, unknown>): P
         },
       }),
     )
-    const parsed = safeJsonParse<{ name?: string; title?: string; svg?: string }>(extractInteractionText(interaction), {})
+    const parsed = safeJsonParse(extractInteractionText(interaction), {})
     const cleanSvg = sanitizeSvg(parsed.svg ?? '')
     if (!cleanSvg) return { status: 502, body: { error: 'Generated vector graphic was empty.' } }
     const label = parsed.name || parsed.title || 'Vector Graphic'

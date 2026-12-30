@@ -8,7 +8,7 @@ import {
   handleLayout,
   handleSmartCrop,
   isAiConfigured,
-} from './server/ai'
+} from './api/_lib/ai.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PORT = parseInt(process.env.PORT || '3000', 10)
