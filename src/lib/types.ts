@@ -146,6 +146,7 @@ export type Doc = {
   background: Background
   aiInsights?: {
     aiUsed: boolean
+    aiError?: string
     backgroundDesc?: string
     fontPairings?: FontPairing[]
   }

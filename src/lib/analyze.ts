@@ -91,13 +91,23 @@ const overlaps = (a: Box, b: Box) => {
 
 function normBoxToPx(b: number[], W: number, H: number): Box | null {
   if (!Array.isArray(b) || b.length < 4) return null
-  const [ymin, xmin, ymax, xmax] = b.map((n) => Math.max(0, Math.min(1000, Number(n) || 0)))
+  const clamped = b.map((n) => Math.max(0, Math.min(1000, Number(n) || 0)))
+  const ymin = Math.min(clamped[0], clamped[2])
+  const ymax = Math.max(clamped[0], clamped[2])
+  const xmin = Math.min(clamped[1], clamped[3])
+  const xmax = Math.max(clamped[1], clamped[3])
   const x = Math.round((xmin / 1000) * W)
   const y = Math.round((ymin / 1000) * H)
   const w = Math.max(4, Math.round(((xmax - xmin) / 1000) * W))
   const h = Math.max(4, Math.round(((ymax - ymin) / 1000) * H))
   if (x >= W || y >= H || w <= 2 || h <= 2) return null
   return { x, y, w: Math.min(W - x, w), h: Math.min(H - y, h) }
+}
+
+function hexToRgb(hex: string | undefined): RGB | null {
+  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return null
+  const n = parseInt(hex.slice(1), 16)
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
 function mapAiFont(style: string | undefined, text: string, dir: 'ltr' | 'rtl'): string {
@@ -134,18 +144,40 @@ async function runAiAnalyze(workCanvas: HTMLCanvasElement, W: number, H: number,
   ctx.drawImage(workCanvas, 0, 0, tmp.width, tmp.height)
   const dataUrl = tmp.toDataURL('image/jpeg', 0.88)
 
-  const res = await fetch('/api/ai/analyze', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ image: dataUrl, width: W, height: H, hint }),
-  })
-  if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}))
-    const err = new Error(errBody.error || `AI service returned ${res.status}`)
-    ;(err as Error & { code?: string }).code = errBody.code
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 45000)
+  try {
+    const res = await fetch('/api/ai/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: dataUrl, width: W, height: H, hint }),
+      signal: ctrl.signal,
+    })
+    const raw = await res.text()
+    let body: Record<string, unknown> = {}
+    try {
+      body = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+    } catch {
+      body = {}
+    }
+    if (!res.ok) {
+      const fallbackMsg =
+        res.status === 404
+          ? 'Smart detection API endpoint (/api/ai/analyze) was not found on this host.'
+          : `Smart detection server returned ${res.status}.`
+      const err = new Error(typeof body.error === 'string' && body.error ? body.error : fallbackMsg)
+      ;(err as Error & { code?: string }).code = typeof body.code === 'string' ? body.code : undefined
+      throw err
+    }
+    return body as AiAnalyzeResponse
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Smart detection request timed out after 45s.')
+    }
     throw err
+  } finally {
+    clearTimeout(timer)
   }
-  return (await res.json()) as AiAnalyzeResponse
 }
 
 /* ------------------------------------------------------------------ Fallback OCR */
@@ -366,16 +398,19 @@ export async function analyzeImage(
 
   report(1, 0.1)
   let aiResult: AiAnalyzeResponse | null = null
+  let aiError: string | undefined
   if (!opts?.preferLocal) {
     try {
       aiResult = await runAiAnalyze(workCanvas, W, H, opts?.hint)
       report(1, 1)
+      if (!aiResult || ((aiResult.textBlocks?.length ?? 0) === 0 && (aiResult.objects?.length ?? 0) === 0)) {
+        aiError = 'Smart vision returned no layers for this image; used local separation instead.'
+      }
     } catch (e) {
       console.warn('AI analyze unavailable, using local CV fallback:', e)
-      const msg = e instanceof Error ? e.message : ''
-      note = msg.includes('not configured')
-        ? 'Running in offline separation mode. Connect your vision key in Settings > Secrets for Urdu/multilingual & dense poster extraction.'
-        : 'Enhanced detection was temporarily unreachable, so Strata used local layer separation. You can re-analyze inside the editor anytime.'
+      const msg = e instanceof Error ? e.message : 'Smart detection unreachable.'
+      aiError = msg
+      note = msg
     }
   }
 
@@ -532,11 +567,11 @@ export async function analyzeImage(
     exportScale: 1 / k,
     name,
     layers,
-    aiInsights: { aiUsed: false },
+    aiInsights: { aiUsed: false, aiError },
     background: {
       mode: 'clean',
       color: '#ffffff',
-      gradient: { from: '#6d28d9', to: '#db2777', angle: 135 },
+      gradient: { from: '#146ef5', to: '#0ea5e9', angle: 135 },
       image: null,
       cleanSrc: rasterToCanvas(plate).toDataURL('image/png'),
       originalSrc: workCanvas.toDataURL('image/png'),
@@ -572,12 +607,23 @@ async function buildDocFromAi(
     const box = normBoxToPx(tb.box, W, H)
     if (!box || !tb.text.trim()) continue
     const wm = matteWord(work, box, [])
-    const matte: Matte = wm
-      ? { box: wm.box, alpha: wm.alpha }
-      : {
-          box,
-          alpha: new Float32Array(box.w * box.h).fill(0.85),
+    const hintInk = hexToRgb(tb.color)
+    let matte: Matte
+    if (wm && wm.inkRatio >= 0.008) {
+      matte = { box: wm.box, alpha: wm.alpha }
+    } else if (hintInk) {
+      const alpha = new Float32Array(box.w * box.h)
+      for (let y = 0; y < box.h; y++) {
+        for (let x = 0; x < box.w; x++) {
+          const p = ((box.y + y) * W + (box.x + x)) * 4
+          const d = colorDist(work.data[p], work.data[p + 1], work.data[p + 2], hintInk[0], hintInk[1], hintInk[2])
+          if (d < 55) alpha[y * box.w + x] = Math.max(0, Math.min(1, (55 - d) / 35))
         }
+      }
+      matte = { box, alpha }
+    } else {
+      matte = { box, alpha: new Float32Array(box.w * box.h) }
+    }
     for (let y = 0; y < matte.box.h; y++)
       for (let x = 0; x < matte.box.w; x++) {
         const v = matte.alpha[y * matte.box.w + x]
@@ -586,7 +632,7 @@ async function buildDocFromAi(
       }
     textEntries.push({
       matte,
-      ink: wm?.ink ?? [24, 24, 27],
+      ink: wm?.ink ?? hintInk ?? [24, 24, 27],
       tb,
       box,
       strokeMean: wm?.strokeMean ?? Math.max(2, box.h * 0.08),
@@ -714,8 +760,8 @@ async function buildDocFromAi(
       mode: 'clean',
       color: ai.background?.primaryColor || '#ffffff',
       gradient: {
-        from: ai.background?.primaryColor || '#6d28d9',
-        to: ai.background?.secondaryColor || '#db2777',
+        from: ai.background?.primaryColor || '#146ef5',
+        to: ai.background?.secondaryColor || '#0ea5e9',
         angle: 135,
       },
       image: null,

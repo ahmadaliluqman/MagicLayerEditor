@@ -94,8 +94,13 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
 
   const notify = useCallback((m: string) => setToast(m), [])
   useEffect(() => {
+    if (initial.aiInsights?.aiError) {
+      setToast(initial.aiInsights.aiError)
+    }
+  }, [initial.aiInsights?.aiError])
+  useEffect(() => {
     if (!toast) return
-    const t = setTimeout(() => setToast(null), 2800)
+    const t = setTimeout(() => setToast(null), 4200)
     return () => clearTimeout(t)
   }, [toast])
 
@@ -570,48 +575,54 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
 
   const handleSmartCrop = useCallback(
     async (l: ImageLayer, ratio: string) => {
-      const [rw, rh] = ratio.split(':').map(Number)
-      const targetAspect = rw / rh
-      const res = await fetch('/api/ai/smart-crop', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: l.src, targetRatio: ratio }),
-      })
-      const data = await res.json().catch(() => ({}))
-      const focalBox = Array.isArray(data.focalBox) && data.focalBox.length === 4 ? data.focalBox : [150, 150, 850, 850]
-      const cx = (Number(focalBox[1]) + Number(focalBox[3])) / 2000 || 0.5
-      const cy = (Number(focalBox[0]) + Number(focalBox[2])) / 2000 || 0.5
-      const img = await getImage(l.src)
-      const ir = img.naturalWidth / img.naturalHeight
-      let left = 0, right = 0, top = 0, bottom = 0
-      if (ir > targetAspect) {
-        const keepW = targetAspect / ir
-        const x0 = Math.max(0, Math.min(1 - keepW, cx - keepW / 2))
-        left = x0
-        right = Math.max(0, 1 - (x0 + keepW))
-      } else {
-        const keepH = ir / targetAspect
-        const y0 = Math.max(0, Math.min(1 - keepH, cy - keepH / 2))
-        top = y0
-        bottom = Math.max(0, 1 - (y0 + keepH))
-      }
-      updateLayer(l.id, (cur) => {
-        if (cur.type !== 'image') return cur
-        const c0 = cur.crop ?? { t: 0, r: 0, b: 0, l: 0 }
-        const fullW = cur.width / (1 - c0.l - c0.r)
-        const fullH = cur.height / (1 - c0.t - c0.b)
-        const fullX = cur.x - c0.l * fullW
-        const fullY = cur.y - c0.t * fullH
-        return {
-          ...cur,
-          crop: { t: top, r: right, b: bottom, l: left },
-          x: fullX + left * fullW,
-          y: fullY + top * fullH,
-          width: fullW * (1 - left - right),
-          height: fullH * (1 - top - bottom),
+      try {
+        const [rw, rh] = ratio.split(':').map(Number)
+        const targetAspect = rw / rh
+        const res = await fetch('/api/ai/smart-crop', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image: l.src, targetRatio: ratio }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || `Focal crop failed (${res.status})`)
+        const boxRaw = Array.isArray(data.focalBox) ? data.focalBox : data.subjectBox
+        const focalBox = Array.isArray(boxRaw) && boxRaw.length === 4 ? boxRaw : [150, 150, 850, 850]
+        const cx = (Number(focalBox[1]) + Number(focalBox[3])) / 2000 || 0.5
+        const cy = (Number(focalBox[0]) + Number(focalBox[2])) / 2000 || 0.5
+        const img = await getImage(l.src)
+        const ir = img.naturalWidth / img.naturalHeight
+        let left = 0, right = 0, top = 0, bottom = 0
+        if (ir > targetAspect) {
+          const keepW = targetAspect / ir
+          const x0 = Math.max(0, Math.min(1 - keepW, cx - keepW / 2))
+          left = x0
+          right = Math.max(0, 1 - (x0 + keepW))
+        } else {
+          const keepH = ir / targetAspect
+          const y0 = Math.max(0, Math.min(1 - keepH, cy - keepH / 2))
+          top = y0
+          bottom = Math.max(0, 1 - (y0 + keepH))
         }
-      })
-      notify(`Smart cropped to ${ratio}`)
+        updateLayer(l.id, (cur) => {
+          if (cur.type !== 'image') return cur
+          const c0 = cur.crop ?? { t: 0, r: 0, b: 0, l: 0 }
+          const fullW = cur.width / (1 - c0.l - c0.r)
+          const fullH = cur.height / (1 - c0.t - c0.b)
+          const fullX = cur.x - c0.l * fullW
+          const fullY = cur.y - c0.t * fullH
+          return {
+            ...cur,
+            crop: { t: top, r: right, b: bottom, l: left },
+            x: fullX + left * fullW,
+            y: fullY + top * fullH,
+            width: fullW * (1 - left - right),
+            height: fullH * (1 - top - bottom),
+          }
+        })
+        notify(`Focal cropped to ${ratio}`)
+      } catch (e) {
+        notify(e instanceof Error ? e.message : 'Focal crop failed')
+      }
     },
     [updateLayer, notify],
   )
@@ -645,7 +656,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
       const nextDoc = await analyzeImage(doc.background.originalSrc, doc.name, () => {}, { hint })
       commit(() => ({ ...nextDoc, id: doc.id, updatedAt: Date.now() }))
       setSelectedIds([])
-      notify(nextDoc.aiInsights?.aiUsed ? 'Re-analyzed design layers' : 'Re-analyzed in local mode')
+      notify(nextDoc.aiInsights?.aiUsed ? 'Re-analyzed design layers' : nextDoc.aiInsights?.aiError || 'Re-analyzed in local mode')
     },
     [doc.background.originalSrc, doc.name, doc.id, commit, notify],
   )
@@ -1232,6 +1243,11 @@ function DocSummary({ counts, hasSource, doc, onOpenAi }: { counts: Record<strin
           ? 'Click any layer to edit Urdu/English text, curve titles, upscale photos, or fix detections.'
           : 'Select an element on the canvas or add shapes, vectors, and graphics from the left rail.'}
       </p>
+      {hasSource && !doc.aiInsights?.aiUsed && doc.aiInsights?.aiError && (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-900">
+          {doc.aiInsights.aiError}
+        </div>
+      )}
       {hasSource && (
         <button
           type="button"

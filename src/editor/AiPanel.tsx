@@ -1,7 +1,7 @@
 import { LayoutGrid, Loader2, Palette, PenTool, RefreshCw, Type, Wand2 } from 'lucide-react'
 import { useState } from 'react'
 import { svgToDataUrl } from '../lib/elements'
-import { CURATED_PAIRINGS, ensureFont } from '../lib/fonts'
+import { CURATED_PAIRINGS, ensureFont, FONTS } from '../lib/fonts'
 import { relayout, toLive } from '../lib/text'
 import { DEFAULT_ADJUST, uid, type Doc, type FontPairing, type Layer, type TextLayer } from '../lib/types'
 import { getImage } from './imaging'
@@ -18,7 +18,8 @@ type Props = {
 }
 
 type LayoutSuggestion = {
-  name: string
+  name?: string
+  title?: string
   rationale: string
   placements: { id: string; x: number; y: number; width: number; height: number }[]
 }
@@ -104,13 +105,19 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          sampleText: texts.join(' · ').slice(0, 200) || doc.name,
+          text: texts.join(' · ').slice(0, 200) || doc.name,
           mood: doc.aiInsights?.backgroundDesc || 'modern editorial poster',
+          availableFonts: FONTS.map((f) => f.family),
         }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Font suggestion failed')
-      setPairings(data.pairings ?? [])
+      const normalized = (data.pairings ?? []).map((p: Record<string, string>) => ({
+        headingFont: p.headingFont || p.heading || 'Playfair Display',
+        bodyFont: p.bodyFont || p.body || 'Plus Jakarta Sans',
+        mood: p.mood || p.note || 'Editorial balance',
+      }))
+      setPairings(normalized)
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Font pairing lookup failed')
     } finally {
@@ -150,7 +157,7 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Generation failed')
-      setGenPreview({ name: data.name || prompt.slice(0, 24), svg: data.svg })
+      setGenPreview({ name: data.name || data.title || prompt.slice(0, 24), svg: data.svg })
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Could not build vector artwork')
     } finally {
@@ -192,11 +199,11 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
       const res = await fetch('/api/ai/generate-element', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: restylePrompt.trim(), mode: 'restyle' }),
+        body: JSON.stringify({ prompt: restylePrompt.trim(), mode: 'restyle', image: selectedLayer.src }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Restyle failed')
-      const adj = data.adjust || {}
+      const adj = data.adjust || data
       onCommit((d) => ({
         ...d,
         layers: d.layers.map((l) =>
@@ -209,13 +216,15 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
                   saturation: Number(adj.saturation) || 0,
                   brightness: Number(adj.brightness) || 0,
                   contrast: Number(adj.contrast) || 0,
+                  blur: Math.max(0, Number(adj.blur) || 0),
                   tint: adj.tint || null,
+                  preserveShading: adj.preserveShading !== false,
                 },
               }
             : l,
         ),
       }))
-      notify(`Applied "${data.styleName || 'Color Grade'}"`)
+      notify(`Applied "${data.styleName || data.title || 'Color Grade'}"`)
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Color grade failed')
     } finally {
@@ -235,6 +244,11 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
 
       {hasSource && (
         <Section title="Refine Layer Detection">
+          {!doc.aiInsights?.aiUsed && doc.aiInsights?.aiError && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-900">
+              {doc.aiInsights.aiError}
+            </div>
+          )}
           <textarea
             rows={2}
             value={hint}
@@ -256,17 +270,20 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
         </Button>
         {layouts.length > 0 && (
           <div className="space-y-2">
-            {layouts.map((s) => (
-              <button
-                key={s.name}
-                type="button"
-                onClick={() => applyLayout(s)}
-                className="w-full rounded-lg border border-zinc-200 p-2.5 text-left transition-colors hover:border-[#146ef5] hover:bg-blue-50/40"
-              >
-                <div className="text-[12px] font-semibold text-zinc-900">{s.name}</div>
-                <div className="mt-0.5 text-[11px] leading-snug text-zinc-500">{s.rationale}</div>
-              </button>
-            ))}
+            {layouts.map((s, idx) => {
+              const title = s.name || s.title || `Composition ${idx + 1}`
+              return (
+                <button
+                  key={`${title}-${idx}`}
+                  type="button"
+                  onClick={() => applyLayout({ ...s, name: title })}
+                  className="w-full rounded-lg border border-zinc-200 p-2.5 text-left transition-colors hover:border-[#146ef5] hover:bg-blue-50/40"
+                >
+                  <div className="text-[12px] font-semibold text-zinc-900">{title}</div>
+                  <div className="mt-0.5 text-[11px] leading-snug text-zinc-500">{s.rationale}</div>
+                </button>
+              )
+            })}
           </div>
         )}
       </Section>

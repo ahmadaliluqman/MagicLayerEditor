@@ -486,7 +486,9 @@ function ImageControls({ layer, update, palette, notify, onRefine, onReextract }
         body: JSON.stringify({ image: layer.src, targetRatio: ratio }),
       })
       const data = await res.json().catch(() => ({}))
-      const focalBox = Array.isArray(data.focalBox) && data.focalBox.length === 4 ? data.focalBox : [150, 150, 850, 850]
+      if (!res.ok) throw new Error(data.error || `Focal crop failed (${res.status})`)
+      const boxRaw = Array.isArray(data.focalBox) ? data.focalBox : data.subjectBox
+      const focalBox = Array.isArray(boxRaw) && boxRaw.length === 4 ? boxRaw : [150, 150, 850, 850]
       const cx = ((Number(focalBox[1]) + Number(focalBox[3])) / 2000) || 0.5
       const cy = ((Number(focalBox[0]) + Number(focalBox[2])) / 2000) || 0.5
       const img = await getImage(layer.src)
