@@ -3,12 +3,23 @@ import { displayText, type TextLayer } from './types'
 let measureCtx: CanvasRenderingContext2D | null = null
 const ctx = () => (measureCtx ??= document.createElement('canvas').getContext('2d')!)
 
+const RTL_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\u0590-\u05FF]/
+
+export function detectDirection(text: string): 'rtl' | 'ltr' {
+  return RTL_RE.test(text) ? 'rtl' : 'ltr'
+}
+
+export function effectiveDir(l: Pick<TextLayer, 'dir' | 'text'>): 'rtl' | 'ltr' {
+  if (l.dir === 'rtl' || l.dir === 'ltr') return l.dir
+  return detectDirection(l.text)
+}
+
 export const fontStyleOf = (l: Pick<TextLayer, 'italic' | 'fontWeight'>) => `${l.italic ? 'italic ' : ''}${l.fontWeight}`
 
 export const cssFont = (l: Pick<TextLayer, 'italic' | 'fontWeight' | 'fontSize' | 'fontFamily'>) =>
   `${fontStyleOf(l)} ${l.fontSize}px "${l.fontFamily}"`
 
-/** Measures live text the same way Konva lays it out (alphabetic baseline mode). */
+/** Measures live text including Urdu/RTL and curved-arc bounds. */
 export function measureText(l: TextLayer) {
   const c = ctx()
   c.font = cssFont(l)
@@ -21,12 +32,25 @@ export function measureText(l: TextLayer) {
   const m = c.measureText('M')
   const fontAscent = m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent
   const fontDescent = m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent
-  const lhPx = l.lineHeight * l.fontSize
+  const isUrdu = /Nastaliq|Gulzar/i.test(l.fontFamily)
+  const lhPx = Math.max(l.lineHeight, isUrdu ? 1.55 : l.lineHeight) * l.fontSize
   const baseline = (fontAscent - fontDescent) / 2 + lhPx / 2
   const firstInkAscent = c.measureText(lines[0] || 'M').actualBoundingBoxAscent
+  const padW = isUrdu ? 16 : 6
+  const baseW = Math.ceil(width) + padW
+  const baseH = Math.ceil(lines.length * lhPx) + (isUrdu ? Math.round(l.fontSize * 0.35) : 4)
+  const curveAmt = Math.abs(l.curve ?? 0)
+  if (curveAmt > 1) {
+    const arcLift = Math.round((curveAmt / 100) * baseW * 0.36)
+    return {
+      width: baseW + 24,
+      height: baseH + arcLift + 16,
+      inkTop: baseline - firstInkAscent,
+    }
+  }
   return {
-    width: Math.ceil(width) + 2,
-    height: Math.ceil(lines.length * lhPx),
+    width: baseW,
+    height: baseH,
     inkTop: baseline - firstInkAscent,
   }
 }
@@ -43,7 +67,6 @@ export function relayout(prev: TextLayer, next: TextLayer): TextLayer {
 /** Converts a raster (original pixels) text layer into live text positioned over the original ink. */
 export function toLive(l: TextLayer): TextLayer {
   const m = measureText(l)
-  // raster boxes carry a 3px matte margin around the ink
   let x = l.x + 2
   if (l.align === 'center') x = l.x + l.width / 2 - m.width / 2
   else if (l.align === 'right') x = l.x + l.width - m.width - 2

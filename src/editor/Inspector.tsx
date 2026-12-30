@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Crop as CropIcon,
   Eraser,
   FlipHorizontal2,
   FlipVertical2,
@@ -18,17 +19,20 @@ import {
   Loader2,
   Lock,
   LockOpen,
+  RefreshCw,
   RotateCcw,
   Scissors,
   Shapes,
   Sparkles,
+  SplitSquareVertical,
   Trash2,
   Underline,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { FONTS } from '../lib/fonts'
+import { effectiveDir } from '../lib/text'
 import { BLEND_MODES, DEFAULT_ADJUST, DEFAULT_SHADOW, type Crop, type ImageLayer, type Layer, type ShapeLayer, type TextLayer } from '../lib/types'
-import { removeFlatBackground } from '../lib/vision'
+import { removeFlatBackground, upscaleCanvas } from '../lib/vision'
 import AlignBar, { type AlignKind } from './AlignBar'
 import { getImage, readFileAsDataURL } from './imaging'
 import { Button, ColorField, IconBtn, Label, NumberField, Section, Segmented, Slider, Toggle } from './ui'
@@ -46,6 +50,8 @@ type Props = {
   onAlign: (k: AlignKind) => void
   onRefine: () => void
   onToGraphic: () => void
+  onSplitTextLines?: () => void
+  onReextract?: (l: ImageLayer) => Promise<void>
   textRef: RefObject<HTMLTextAreaElement | null>
   notify: (msg: string) => void
 }
@@ -83,8 +89,8 @@ export default function Inspector(p: Props) {
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
             {KIND_LABEL[kind]}
             {layer.detected && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700">
-                <Sparkles className="h-2.5 w-2.5" /> Detected
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-violet-700">
+                <Sparkles className="h-2.5 w-2.5" /> Magic Layer
               </span>
             )}
           </div>
@@ -172,7 +178,19 @@ export default function Inspector(p: Props) {
   )
 }
 
-function Select<T extends string | number>({ value, onChange, options, label, style }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label: string; style?: CSSProperties }) {
+function Select<T extends string | number>({
+  value,
+  onChange,
+  options,
+  label,
+  style,
+}: {
+  value: T
+  onChange: (v: T) => void
+  options: { value: T; label: string }[]
+  label: string
+  style?: CSSProperties
+}) {
   return (
     <div className="relative">
       <select
@@ -196,47 +214,89 @@ function Select<T extends string | number>({ value, onChange, options, label, st
   )
 }
 
-function TextControls({ layer, updateText, palette, textRef, onRefine, onToGraphic }: Props & { layer: TextLayer }) {
+function TextControls({ layer, updateText, palette, textRef, onRefine, onToGraphic, onSplitTextLines }: Props & { layer: TextLayer }) {
   const [val, setVal] = useState(layer.text)
   useEffect(() => setVal(layer.text), [layer.text, layer.id])
   const fontDef = FONTS.find((f) => f.family === layer.fontFamily)
+  const dir = effectiveDir(layer)
+  const fillMode = layer.fillMode ?? 'solid'
+  const grad = layer.gradient ?? { from: '#6d28d9', to: '#db2777', angle: 90 }
+  const hasMultipleLines = layer.text.includes('\n')
+
   return (
     <>
-      <Section title="Text">
-        {layer.raster && (
+      <Section title="Text & Direction">
+        {(layer.raster || hasMultipleLines) && (
           <div className="space-y-2 rounded-lg border border-violet-100 bg-violet-50/60 p-2.5">
-            <div className="flex gap-2 text-[12px] leading-snug text-violet-900">
-              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-600" />
-              <span>Original pixels are preserved. Editing words, font, size or outline switches to live text (estimated: {layer.fontFamily}).</span>
-            </div>
+            {layer.raster && (
+              <div className="flex gap-2 text-[11px] leading-snug text-violet-900">
+                <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-600" />
+                <span>Original glyphs preserved. Edit text, font, curve, or gradient to convert to live typography ({layer.fontFamily}).</span>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-1.5">
-              <Button onClick={onRefine} className="h-8 text-[12px]">
-                <Scissors className="h-3.5 w-3.5" /> Refine
-              </Button>
-              <Button onClick={onToGraphic} className="h-8 text-[12px]">
-                <Shapes className="h-3.5 w-3.5" /> Is a graphic
-              </Button>
+              {layer.raster && (
+                <>
+                  <Button onClick={onRefine} className="h-8 text-[11px]">
+                    <Scissors className="h-3.5 w-3.5" /> Refine mask
+                  </Button>
+                  <Button onClick={onToGraphic} className="h-8 text-[11px]">
+                    <Shapes className="h-3.5 w-3.5" /> Is a graphic
+                  </Button>
+                </>
+              )}
+              {hasMultipleLines && onSplitTextLines && (
+                <Button onClick={onSplitTextLines} className="col-span-2 h-8 text-[11px]">
+                  <SplitSquareVertical className="h-3.5 w-3.5" /> Split lines into separate layers
+                </Button>
+              )}
             </div>
           </div>
         )}
+
         <textarea
           ref={textRef}
+          dir={dir}
           value={val}
           rows={Math.min(6, Math.max(2, val.split('\n').length + 1))}
           onChange={(e) => {
             setVal(e.target.value)
             updateText({ text: e.target.value }, 'text-' + layer.id)
           }}
+          style={{ fontFamily: dir === 'rtl' ? `"${layer.fontFamily}", "Noto Nastaliq Urdu", sans-serif` : undefined }}
           className="w-full resize-none rounded-lg border border-zinc-200 px-3 py-2 text-[13px] leading-relaxed text-zinc-900 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
           aria-label="Text content"
         />
+
+        <div>
+          <Label>Text direction (LTR / Urdu RTL)</Label>
+          <div className="mt-1.5">
+            <Segmented
+              value={layer.dir ?? 'auto'}
+              onChange={(v) =>
+                updateText({
+                  dir: v,
+                  align: v === 'rtl' ? 'right' : v === 'ltr' ? 'left' : layer.align,
+                  letterSpacing: v === 'rtl' ? 0 : layer.letterSpacing,
+                })
+              }
+              options={[
+                { value: 'auto', label: 'Auto', title: 'Auto-detect script' },
+                { value: 'ltr', label: 'LTR', title: 'Left to right' },
+                { value: 'rtl', label: 'RTL (Urdu)', title: 'Right to left (Urdu / Arabic)' },
+              ]}
+            />
+          </div>
+        </div>
+
         <Select
           label="Font family"
           value={layer.fontFamily}
           onChange={(v) => updateText({ fontFamily: v })}
-          options={FONTS.map((f) => ({ value: f.family, label: f.family }))}
+          options={FONTS.map((f) => ({ value: f.family, label: `${f.family}${f.rtl ? ' · RTL' : f.custom ? ' · Custom' : ''}` }))}
           style={{ fontFamily: `"${layer.fontFamily}"`, height: 36, fontSize: 13 }}
         />
+
         <div className="grid grid-cols-2 gap-2">
           <Select
             label="Font weight"
@@ -249,6 +309,7 @@ function TextControls({ layer, updateText, palette, textRef, onRefine, onToGraph
           />
           <NumberField label="S" value={layer.fontSize} min={4} max={1000} onChange={(v) => updateText({ fontSize: v })} />
         </div>
+
         <div className="flex items-center gap-2">
           <Segmented
             value={layer.align}
@@ -271,25 +332,70 @@ function TextControls({ layer, updateText, palette, textRef, onRefine, onToGraph
             </IconBtn>
           </div>
         </div>
-        <ColorField label="Color" value={layer.fill} palette={palette} onChange={(v) => updateText({ fill: v }, 'fill')} />
       </Section>
-      <Section title="Outline">
-        <Slider label="Width" value={layer.strokeWidth ?? 0} min={0} max={Math.max(10, Math.round(layer.fontSize / 6))} step={0.5} onChange={(v) => updateText({ strokeWidth: v }, 'stroke-w')} format={(v) => v.toFixed(1)} />
-        {!!layer.strokeWidth && (
-          <ColorField value={layer.stroke ?? '#000000'} palette={palette} onChange={(v) => updateText({ stroke: v }, 'stroke-c')} />
+
+      <Section title="Color & Gradient Text">
+        <Segmented
+          value={fillMode}
+          onChange={(v) => updateText({ fillMode: v, gradient: v === 'gradient' ? grad : layer.gradient })}
+          options={[
+            { value: 'solid', label: 'Solid', title: 'Solid ink' },
+            { value: 'gradient', label: 'Gradient', title: 'Gradient fill' },
+          ]}
+        />
+        {fillMode === 'solid' ? (
+          <ColorField label="Ink color" value={layer.fill} palette={palette} onChange={(v) => updateText({ fill: v }, 'fill')} />
+        ) : (
+          <div className="space-y-2.5">
+            <ColorField label="From" value={grad.from} palette={palette} onChange={(v) => updateText({ fillMode: 'gradient', gradient: { ...grad, from: v } }, 'tg-from')} />
+            <ColorField label="To" value={grad.to} palette={palette} onChange={(v) => updateText({ fillMode: 'gradient', gradient: { ...grad, to: v } }, 'tg-to')} />
+            <Slider
+              label="Angle"
+              value={grad.angle}
+              min={0}
+              max={360}
+              onChange={(v) => updateText({ fillMode: 'gradient', gradient: { ...grad, angle: v } }, 'tg-ang')}
+              format={(v) => `${Math.round(v)}°`}
+            />
+          </div>
         )}
       </Section>
-      <Section title="Spacing">
-        <Slider label="Letter spacing" value={layer.letterSpacing} min={-10} max={60} step={0.5} onChange={(v) => updateText({ letterSpacing: v }, 'ls')} format={(v) => v.toFixed(1)} />
-        <Slider label="Line height" value={layer.lineHeight} min={0.7} max={2.5} step={0.05} onChange={(v) => updateText({ lineHeight: v }, 'lh')} format={(v) => v.toFixed(2)} />
+
+      <Section title="Curved Text & Spacing">
+        <Slider
+          label="Arc curve"
+          value={layer.curve ?? 0}
+          min={-100}
+          max={100}
+          step={1}
+          onChange={(v) => updateText({ curve: v }, 'curve')}
+          format={(v) => (v === 0 ? 'Flat' : `${v > 0 ? '+' : ''}${Math.round(v)}%`)}
+        />
+        {dir !== 'rtl' && (
+          <Slider label="Letter spacing" value={layer.letterSpacing} min={-10} max={60} step={0.5} onChange={(v) => updateText({ letterSpacing: v }, 'ls')} format={(v) => v.toFixed(1)} />
+        )}
+        <Slider label="Line height" value={layer.lineHeight} min={0.7} max={2.6} step={0.05} onChange={(v) => updateText({ lineHeight: v }, 'lh')} format={(v) => v.toFixed(2)} />
+      </Section>
+
+      <Section title="Text Outline">
+        <Slider
+          label="Width"
+          value={layer.strokeWidth ?? 0}
+          min={0}
+          max={Math.max(12, Math.round(layer.fontSize / 5))}
+          step={0.5}
+          onChange={(v) => updateText({ strokeWidth: v }, 'stroke-w')}
+          format={(v) => v.toFixed(1)}
+        />
+        {!!layer.strokeWidth && <ColorField value={layer.stroke ?? '#000000'} palette={palette} onChange={(v) => updateText({ stroke: v }, 'stroke-c')} />}
       </Section>
     </>
   )
 }
 
-function ImageControls({ layer, update, palette, notify, onRefine }: Props & { layer: ImageLayer }) {
+function ImageControls({ layer, update, palette, notify, onRefine, onReextract }: Props & { layer: ImageLayer }) {
   const fileRef = useRef<HTMLInputElement>(null)
-  const [busy, setBusy] = useState<null | 'replace' | 'cutout'>(null)
+  const [busy, setBusy] = useState<null | 'replace' | 'cutout' | 'upscale' | 'smartcrop' | 'reextract'>(null)
   const a = layer.adjust
   const setAdjust = (patch: Partial<ImageLayer['adjust']>, key?: string) =>
     update((l) => (l.type === 'image' ? { ...l, adjust: { ...l.adjust, ...patch } } : l), key)
@@ -316,7 +422,6 @@ function ImageControls({ layer, update, palette, notify, onRefine }: Props & { l
       const img = await getImage(src)
       const ir = img.naturalWidth / img.naturalHeight
       update((l) => {
-        // contain-fit the new artwork inside the existing slot
         const w = ir > l.width / l.height ? l.width : l.height * ir
         const h = w / ir
         return {
@@ -348,6 +453,74 @@ function ImageControls({ layer, update, palette, notify, onRefine }: Props & { l
       const c = removeFlatBackground(img, img.naturalWidth, img.naturalHeight)
       const src = c.toDataURL('image/png')
       update((l) => ({ ...l, src }) as Layer)
+      notify('Removed flat backdrop')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const upscale = async (factor: 2 | 4) => {
+    setBusy('upscale')
+    try {
+      const img = await getImage(layer.src)
+      const c = upscaleCanvas(img, img.naturalWidth, img.naturalHeight, factor)
+      const src = c.toDataURL('image/png')
+      update((l) => (l.type === 'image' ? { ...l, src, pristineSrc: l.pristineSrc ?? src } : l))
+      notify(`Upscaled ${factor}× (${c.width} × ${c.height} px)`)
+    } catch {
+      notify('Could not upscale that image')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const smartCrop = async (ratio: string) => {
+    setBusy('smartcrop')
+    try {
+      const [rw, rh] = ratio.split(':').map(Number)
+      const targetAspect = rw / rh
+      const res = await fetch('/api/ai/smart-crop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: layer.src, targetRatio: ratio }),
+      })
+      const data = await res.json().catch(() => ({}))
+      const focalBox = Array.isArray(data.focalBox) && data.focalBox.length === 4 ? data.focalBox : [150, 150, 850, 850]
+      const cx = ((Number(focalBox[1]) + Number(focalBox[3])) / 2000) || 0.5
+      const cy = ((Number(focalBox[0]) + Number(focalBox[2])) / 2000) || 0.5
+      const img = await getImage(layer.src)
+      const ir = img.naturalWidth / img.naturalHeight
+      let l = 0, r = 0, t = 0, b = 0
+      if (ir > targetAspect) {
+        const keepW = targetAspect / ir
+        const x0 = Math.max(0, Math.min(1 - keepW, cx - keepW / 2))
+        l = x0
+        r = Math.max(0, 1 - (x0 + keepW))
+      } else {
+        const keepH = ir / targetAspect
+        const y0 = Math.max(0, Math.min(1 - keepH, cy - keepH / 2))
+        t = y0
+        b = Math.max(0, 1 - (y0 + keepH))
+      }
+      update((cur) => {
+        if (cur.type !== 'image') return cur
+        const c0 = cur.crop ?? { t: 0, r: 0, b: 0, l: 0 }
+        const fullW = cur.width / (1 - c0.l - c0.r)
+        const fullH = cur.height / (1 - c0.t - c0.b)
+        const fullX = cur.x - c0.l * fullW
+        const fullY = cur.y - c0.t * fullH
+        return {
+          ...cur,
+          crop: { t, r, b, l },
+          x: fullX + l * fullW,
+          y: fullY + t * fullH,
+          width: fullW * (1 - l - r),
+          height: fullH * (1 - t - b),
+        }
+      })
+      notify(`Smart cropped to ${ratio}`)
+    } catch {
+      notify('Smart crop failed')
     } finally {
       setBusy(null)
     }
@@ -355,21 +528,51 @@ function ImageControls({ layer, update, palette, notify, onRefine }: Props & { l
 
   return (
     <>
-      <Section title={KIND_LABEL[layer.kind]}>
+      <Section title={`${KIND_LABEL[layer.kind]} Actions`}>
         <div className="grid grid-cols-3 gap-1.5">
-          <Button onClick={() => fileRef.current?.click()} disabled={!!busy} className="h-9 px-1 text-[12px]">
-            {busy === 'replace' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageUp className="h-4 w-4" />}
+          <Button onClick={() => fileRef.current?.click()} disabled={!!busy} className="h-9 px-1 text-[11px]">
+            {busy === 'replace' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImageUp className="h-3.5 w-3.5" />}
             Replace
           </Button>
-          <Button onClick={onRefine} disabled={!!busy} className="h-9 px-1 text-[12px]">
-            <Scissors className="h-4 w-4" />
+          <Button onClick={onRefine} disabled={!!busy} className="h-9 px-1 text-[11px]">
+            <Scissors className="h-3.5 w-3.5" />
             Refine
           </Button>
-          <Button onClick={cutout} disabled={!!busy} className="h-9 px-1 text-[12px]">
-            {busy === 'cutout' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eraser className="h-4 w-4" />}
-            Cut out
+          <Button onClick={cutout} disabled={!!busy} className="h-9 px-1 text-[11px]">
+            {busy === 'cutout' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eraser className="h-3.5 w-3.5" />}
+            BG Remove
           </Button>
         </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button onClick={() => upscale(2)} disabled={!!busy} className="h-8 text-[11px]">
+            {busy === 'upscale' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-violet-600" />}
+            Upscale 2×
+          </Button>
+          <Button onClick={() => upscale(4)} disabled={!!busy} className="h-8 text-[11px]">
+            <Sparkles className="h-3.5 w-3.5 text-violet-600" />
+            Upscale 4×
+          </Button>
+        </div>
+
+        {layer.originBox && onReextract && (
+          <Button
+            onClick={async () => {
+              setBusy('reextract')
+              try {
+                await onReextract(layer)
+              } finally {
+                setBusy(null)
+              }
+            }}
+            disabled={!!busy}
+            className="h-8 w-full border-violet-200 bg-violet-50 text-[11px] text-violet-800 hover:bg-violet-100"
+          >
+            {busy === 'reextract' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            Restore full cutout from original photo
+          </Button>
+        )}
+
         <input
           ref={fileRef}
           type="file"
@@ -381,10 +584,19 @@ function ImageControls({ layer, update, palette, notify, onRefine }: Props & { l
             e.target.value = ''
           }}
         />
-        <p className="text-[11px] leading-snug text-zinc-400">
-          Refine lets you erase, restore or split parts into a new layer. Cut out removes a flat backdrop.
-        </p>
       </Section>
+
+      <Section title="Smart AI Crop">
+        <div className="grid grid-cols-4 gap-1.5">
+          {['1:1', '4:5', '16:9', '9:16'].map((ratio) => (
+            <Button key={ratio} onClick={() => smartCrop(ratio)} disabled={!!busy} className="h-8 px-1 text-[11px]">
+              <CropIcon className="h-3 w-3" />
+              {ratio}
+            </Button>
+          ))}
+        </div>
+      </Section>
+
       <Section
         title="Recolor"
         action={
@@ -396,9 +608,9 @@ function ImageControls({ layer, update, palette, notify, onRefine }: Props & { l
         }
       >
         <ColorField value={a.tint ?? '#7c3aed'} palette={palette} onChange={(v) => setAdjust({ tint: v }, 'tint')} />
-        {!a.tint && <p className="text-[11px] text-zinc-400">Pick a color to repaint this element.</p>}
         <Toggle label="Preserve shading" checked={a.preserveShading} onChange={(v) => setAdjust({ preserveShading: v })} />
       </Section>
+
       <Section
         title="Adjust"
         action={
@@ -421,7 +633,8 @@ function ImageControls({ layer, update, palette, notify, onRefine }: Props & { l
         <Slider label="Contrast" value={a.contrast ?? 0} min={-100} max={100} onChange={(v) => setAdjust({ contrast: v }, 'con')} />
         <Slider label="Blur" value={a.blur ?? 0} min={0} max={30} step={0.5} onChange={(v) => setAdjust({ blur: v }, 'blur')} format={(v) => `${v.toFixed(1)} px`} />
       </Section>
-      <Section title="Crop & corners">
+
+      <Section title="Manual Crop & Corners">
         <div className="grid grid-cols-2 gap-x-3 gap-y-3">
           {(['t', 'b', 'l', 'r'] as const).map((side) => (
             <Slider
@@ -449,13 +662,37 @@ function ImageControls({ layer, update, palette, notify, onRefine }: Props & { l
 
 function ShapeControls({ layer, update, palette }: Props & { layer: ShapeLayer }) {
   const set = (patch: Partial<ShapeLayer>, key?: string) => update((l) => (l.type === 'shape' ? { ...l, ...patch } : l), key)
+  const useGrad = !!layer.gradient
+  const grad = layer.gradient ?? { from: '#6d28d9', to: '#db2777', angle: 135 }
   return (
     <Section title="Shape">
-      <ColorField label="Fill" value={layer.fill} palette={palette} onChange={(v) => set({ fill: v }, 'fill')} />
+      <Segmented
+        value={useGrad ? 'gradient' : 'solid'}
+        onChange={(v) => set({ gradient: v === 'gradient' ? grad : null })}
+        options={[
+          { value: 'solid', label: 'Solid', title: 'Solid fill' },
+          { value: 'gradient', label: 'Gradient', title: 'Gradient fill' },
+        ]}
+      />
+      {!useGrad ? (
+        <ColorField label="Fill" value={layer.fill} palette={palette} onChange={(v) => set({ fill: v }, 'fill')} />
+      ) : (
+        <div className="space-y-2">
+          <ColorField label="From" value={grad.from} palette={palette} onChange={(v) => set({ gradient: { ...grad, from: v } }, 'sg-from')} />
+          <ColorField label="To" value={grad.to} palette={palette} onChange={(v) => set({ gradient: { ...grad, to: v } }, 'sg-to')} />
+          <Slider label="Angle" value={grad.angle} min={0} max={360} onChange={(v) => set({ gradient: { ...grad, angle: v } }, 'sg-ang')} format={(v) => `${Math.round(v)}°`} />
+        </div>
+      )}
       <ColorField label="Stroke" value={layer.stroke} palette={palette} onChange={(v) => set({ stroke: v }, 'stroke')} />
       <Slider label="Stroke width" value={layer.strokeWidth} min={0} max={40} onChange={(v) => set({ strokeWidth: v }, 'sw')} />
       {(layer.shape === 'rect' || layer.shape === 'line') && (
-        <Slider label="Corner radius" value={layer.cornerRadius} min={0} max={Math.max(1, Math.round(Math.min(layer.width, layer.height) / 2))} onChange={(v) => set({ cornerRadius: v }, 'cr')} />
+        <Slider
+          label="Corner radius"
+          value={layer.cornerRadius}
+          min={0}
+          max={Math.max(1, Math.round(Math.min(layer.width, layer.height) / 2))}
+          onChange={(v) => set({ cornerRadius: v }, 'cr')}
+        />
       )}
     </Section>
   )

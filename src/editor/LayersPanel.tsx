@@ -1,5 +1,6 @@
-import { Eye, EyeOff, GripVertical, Image as ImageIcon, Lock, LockOpen, Shapes, Smile, Sparkles, Stamp, Type } from 'lucide-react'
-import { useState } from 'react'
+import { Eye, EyeOff, GripVertical, Image as ImageIcon, Lock, LockOpen, Search, Shapes, Smile, Sparkles, Stamp, Type } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { effectiveDir } from '../lib/text'
 import type { Layer } from '../lib/types'
 
 type Props = {
@@ -24,25 +25,40 @@ export default function LayersPanel({ layers, selectedIds, onSelect, onHover, on
   const [dragId, setDragId] = useState<string | null>(null)
   const [overIndex, setOverIndex] = useState<number | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
-  const ordered = [...layers].reverse()
+  const [query, setQuery] = useState('')
+  const ordered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const rev = [...layers].reverse()
+    return q ? rev.filter((l) => l.name.toLowerCase().includes(q) || (l.type === 'text' && l.text.toLowerCase().includes(q))) : rev
+  }, [layers, query])
   const detected = layers.filter((l) => l.detected).length
 
   return (
     <div className="flex h-full flex-col">
-      <div className="px-4 pb-3 pt-4">
+      <div className="border-b border-zinc-100 px-4 pb-3 pt-4">
         <h2 className="text-[13px] font-semibold text-zinc-900">Layers</h2>
         <p className="mt-0.5 text-[12px] text-zinc-500">
-          {layers.length} layers{detected ? ` · ${detected} found by Magic Layers` : ''}
+          {layers.length} layers{detected ? ` · ${detected} Magic Layers` : ''}
         </p>
+        <div className="relative mt-2.5">
+          <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-400" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter layers..."
+            className="h-7.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 pl-8 pr-2.5 text-[12px] text-zinc-800 outline-none focus:border-violet-400 focus:bg-white"
+          />
+        </div>
       </div>
-      <ul className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-4" onDragLeave={() => setOverIndex(null)}>
+      <ul className="flex-1 space-y-0.5 overflow-y-auto px-2 py-2" onDragLeave={() => setOverIndex(null)}>
         {ordered.map((l, visualIndex) => {
           const Icon = iconFor(l)
           const active = selectedIds.includes(l.id)
+          const actualIdx = layers.findIndex((x) => x.id === l.id)
           return (
             <li
               key={l.id}
-              draggable={editing !== l.id}
+              draggable={editing !== l.id && !query}
               onDragStart={(e) => {
                 setDragId(l.id)
                 e.dataTransfer.effectAllowed = 'move'
@@ -53,7 +69,7 @@ export default function LayersPanel({ layers, selectedIds, onSelect, onHover, on
               }}
               onDrop={(e) => {
                 e.preventDefault()
-                if (dragId && dragId !== l.id) onMove(dragId, layers.length - 1 - visualIndex)
+                if (dragId && dragId !== l.id && actualIdx >= 0) onMove(dragId, actualIdx)
                 setDragId(null)
                 setOverIndex(null)
               }}
@@ -100,7 +116,10 @@ export default function LayersPanel({ layers, selectedIds, onSelect, onHover, on
                   {l.name}
                 </span>
               )}
-              {l.detected && <Sparkles className="h-3 w-3 shrink-0 text-violet-400" aria-label="Detected layer" />}
+              {l.type === 'text' && effectiveDir(l) === 'rtl' && (
+                <span className="shrink-0 text-[9px] font-semibold text-emerald-700">RTL</span>
+              )}
+              {l.detected && <Sparkles className="h-3 w-3 shrink-0 text-violet-400" aria-label="Magic Layer" />}
               <button
                 type="button"
                 aria-label={l.locked ? 'Unlock layer' : 'Lock layer'}
@@ -128,9 +147,9 @@ export default function LayersPanel({ layers, selectedIds, onSelect, onHover, on
             </li>
           )
         })}
-        {layers.length === 0 && (
+        {ordered.length === 0 && (
           <li className="mx-2 rounded-lg border border-dashed border-zinc-200 p-4 text-center text-[12px] text-zinc-500">
-            No layers yet. Add text, shapes or images from the Add tab.
+            {query ? 'No layers match your filter.' : 'No layers yet. Add text, elements, or uploads from the left bar.'}
           </li>
         )}
         <li className="mt-2 flex h-10 items-center gap-2 rounded-lg px-1 pl-6 text-[13px] text-zinc-500">

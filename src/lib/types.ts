@@ -2,7 +2,17 @@ export type Box = { x: number; y: number; w: number; h: number }
 
 export type Shadow = { enabled: boolean; color: string; blur: number; x: number; y: number; opacity: number }
 
-export const BLEND_MODES = ['source-over', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-burn', 'color-dodge', 'difference'] as const
+export const BLEND_MODES = [
+  'source-over',
+  'multiply',
+  'screen',
+  'overlay',
+  'darken',
+  'lighten',
+  'color-burn',
+  'color-dodge',
+  'difference',
+] as const
 export type Blend = (typeof BLEND_MODES)[number]
 
 export type LayerBase = {
@@ -18,7 +28,7 @@ export type LayerBase = {
   locked: boolean
   /** True when the layer was extracted from the uploaded photo by the analysis engine */
   detected?: boolean
-  /** Area of the original image this layer was cut from (enables the Restore brush) */
+  /** Area of the original image this layer was cut from (enables the Restore brush & Re-extract) */
   originBox?: Box
   shadow?: Shadow
   blend?: Blend
@@ -51,6 +61,12 @@ export type ImageLayer = LayerBase & {
   adjust: ImageAdjust
 }
 
+export type TextGradient = {
+  from: string
+  to: string
+  angle: number
+}
+
 export type TextLayer = LayerBase & {
   type: 'text'
   text: string
@@ -61,9 +77,14 @@ export type TextLayer = LayerBase & {
   underline: boolean
   uppercase?: boolean
   fill: string
+  fillMode?: 'solid' | 'gradient'
+  gradient?: TextGradient
   stroke?: string
   strokeWidth?: number
   align: 'left' | 'center' | 'right'
+  dir?: 'ltr' | 'rtl' | 'auto'
+  lang?: string
+  curve?: number
   letterSpacing: number
   lineHeight: number
   /** Pixel-perfect cutout of the original glyphs. Shown until the text content or font is edited. */
@@ -72,10 +93,25 @@ export type TextLayer = LayerBase & {
   originalFill?: string
 }
 
+export type ShapeKind =
+  | 'rect'
+  | 'ellipse'
+  | 'triangle'
+  | 'star'
+  | 'line'
+  | 'polygon'
+  | 'diamond'
+  | 'pill'
+  | 'heart'
+  | 'arrow'
+  | 'bubble'
+  | 'badge'
+
 export type ShapeLayer = LayerBase & {
   type: 'shape'
-  shape: 'rect' | 'ellipse' | 'triangle' | 'star' | 'line'
+  shape: ShapeKind
   fill: string
+  gradient?: TextGradient | null
   stroke: string
   strokeWidth: number
   cornerRadius: number
@@ -92,7 +128,15 @@ export type Background = {
   originalSrc: string
 }
 
+export type FontPairing = {
+  headingFont: string
+  bodyFont: string
+  mood: string
+}
+
 export type Doc = {
+  id?: string
+  updatedAt?: number
   width: number
   height: number
   /** Ratio between the original upload size and the working document size */
@@ -100,6 +144,11 @@ export type Doc = {
   name: string
   layers: Layer[]
   background: Background
+  aiInsights?: {
+    aiUsed: boolean
+    backgroundDesc?: string
+    fontPairings?: FontPairing[]
+  }
 }
 
 export const DEFAULT_ADJUST: ImageAdjust = {

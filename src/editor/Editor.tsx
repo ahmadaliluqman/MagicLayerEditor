@@ -1,28 +1,42 @@
 import type Konva from 'konva'
 import {
+  ArrowLeft,
+  BookmarkCheck,
   ChevronDown,
   Download,
   FileJson,
-  FilePlus2,
   Image as ImageIcon,
   Layers,
+  LayoutTemplate,
   Maximize,
   Minus,
   Plus,
   Redo2,
+  Save,
   ScanEye,
-  SquarePlus,
+  Shapes,
+  SlidersHorizontal,
+  Sparkles,
+  Type,
   Undo2,
+  Upload,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Logo from '../components/Logo'
+import { analyzeImage, reextractLayerFromOriginal } from '../lib/analyze'
 import { ensureFont, nearestWeight } from '../lib/fonts'
-import { relayout, toLive } from '../lib/text'
+import { getProject, listProjects, saveProject, type SavedProjectMeta } from '../lib/projects'
+import { STUDIO_TEMPLATES } from '../lib/sample'
+import { effectiveDir, measureText, relayout, toLive } from '../lib/text'
 import { DEFAULT_ADJUST, uid, type Background, type Doc, type ImageLayer, type Layer, type TextLayer } from '../lib/types'
+import { removeFlatBackground, upscaleCanvas } from '../lib/vision'
 import AddPanel from './AddPanel'
+import AiPanel from './AiPanel'
 import type { AlignKind } from './AlignBar'
 import BackgroundPanel from './BackgroundPanel'
 import CanvasStage from './CanvasStage'
+import ContextToolbar from './ContextToolbar'
+import ElementsPanel from './ElementsPanel'
 import { downloadURL, extractPalette, getImage, readFileAsDataURL } from './imaging'
 import Inspector, { type Arrange } from './Inspector'
 import LayersPanel from './LayersPanel'
@@ -31,9 +45,19 @@ import MultiInspector from './MultiInspector'
 import { IconBtn } from './ui'
 import { useHistory } from './useHistory'
 
-type Tab = 'layers' | 'add' | 'background'
-const RELAYOUT_KEYS = ['text', 'fontFamily', 'fontWeight', 'italic', 'fontSize', 'letterSpacing', 'lineHeight', 'underline', 'align', 'uppercase']
-const LIVE_KEYS = [...RELAYOUT_KEYS, 'strokeWidth', 'stroke']
+type Tab = 'ai' | 'templates' | 'elements' | 'text' | 'uploads' | 'layers' | 'background'
+
+const RELAYOUT_KEYS = ['text', 'fontFamily', 'fontWeight', 'italic', 'fontSize', 'letterSpacing', 'lineHeight', 'underline', 'align', 'uppercase', 'dir', 'curve']
+const LIVE_KEYS = [...RELAYOUT_KEYS, 'strokeWidth', 'stroke', 'fillMode', 'gradient']
+
+const CANVAS_PRESETS = [
+  { label: 'Instagram Post (1:1)', w: 1080, h: 1080 },
+  { label: 'Poster / Portrait (4:5)', w: 1080, h: 1350 },
+  { label: 'Story / Reel (9:16)', w: 1080, h: 1920 },
+  { label: 'YouTube / Wide (16:9)', w: 1280, h: 720 },
+  { label: 'Presentation HD (16:9)', w: 1920, h: 1080 },
+  { label: 'A4 Flyer (Print)', w: 1240, h: 1754 },
+]
 
 export default function Editor({ initial, onExit }: { initial: Doc; onExit: () => void }) {
   const h = useHistory(initial)
@@ -41,13 +65,19 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   const { commit } = h
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [hoveredId, setHoveredId] = useState<string | null>(null)
-  const [tab, setTab] = useState<Tab>('layers')
+  const [tab, setTab] = useState<Tab>(initial.layers.some((l) => l.detected) ? 'layers' : 'elements')
   const [compare, setCompare] = useState(false)
   const [zoomMode, setZoomMode] = useState<'fit' | number>('fit')
   const [fitZoom, setFitZoom] = useState(0.5)
   const [toast, setToast] = useState<string | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
+  const [resizeOpen, setResizeOpen] = useState(false)
+  const [customW, setCustomW] = useState(String(initial.width))
+  const [customH, setCustomH] = useState(String(initial.height))
   const [exporting, setExporting] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [savedAt, setSavedAt] = useState<number | null>(initial.updatedAt ?? null)
+  const [savedProjects, setSavedProjects] = useState<SavedProjectMeta[]>([])
   const [palette, setPalette] = useState<string[]>([])
   const [refineId, setRefineId] = useState<string | null>(null)
   const clipboard = useRef<Layer[]>([])
@@ -55,7 +85,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   const stageRef = useRef<Konva.Stage>(null)
   const overlayRef = useRef<Konva.Layer>(null)
   const textRef = useRef<HTMLTextAreaElement>(null)
-  const hasSource = initial.layers.some((l) => l.detected) || initial.background.mode === 'clean'
+  const hasSource = doc.layers.some((l) => l.detected) || doc.background.mode === 'clean' || !!doc.background.originalSrc
 
   const zoom = zoomMode === 'fit' ? fitZoom : zoomMode
   const selectedLayers = useMemo(() => doc.layers.filter((l) => selectedIds.includes(l.id)), [doc.layers, selectedIds])
@@ -70,14 +100,30 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   }, [toast])
 
   useEffect(() => {
+    setCustomW(String(Math.round(doc.width)))
+    setCustomH(String(Math.round(doc.height)))
+  }, [doc.width, doc.height])
+
+  useEffect(() => {
+    if (tab === 'templates') {
+      listProjects().then(setSavedProjects).catch(() => {})
+    }
+  }, [tab])
+
+  useEffect(() => {
     let alive = true
-    extractPalette(initial.background.originalSrc)
+    const src = doc.background.originalSrc || doc.background.image
+    if (!src) {
+      setPalette(['#ffffff', '#18181b', '#6d28d9', '#db2777', '#f97316', '#10b981', '#0f172a', '#fbbf24'])
+      return
+    }
+    extractPalette(src)
       .then((p) => alive && setPalette(['#ffffff', '#18181b', ...p.filter((c) => c !== '#ffffff' && c !== '#000000')].slice(0, 10)))
-      .catch(() => alive && setPalette(['#ffffff', '#18181b', '#7c3aed', '#db2777', '#f97316', '#10b981']))
+      .catch(() => alive && setPalette(['#ffffff', '#18181b', '#6d28d9', '#db2777', '#f97316', '#10b981']))
     return () => {
       alive = false
     }
-  }, [initial.background.originalSrc])
+  }, [doc.background.originalSrc, doc.background.image])
 
   useEffect(() => {
     const el = mainRef.current
@@ -112,7 +158,14 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
         id,
         (l) => {
           if (l.type !== 'text') return l
-          const next: TextLayer = { ...l, ...patch, fontWeight: weight }
+          const nextDir = patch.dir ?? l.dir
+          const next: TextLayer = {
+            ...l,
+            ...patch,
+            fontWeight: weight,
+            dir: nextDir,
+            letterSpacing: effectiveDir({ dir: nextDir, text: patch.text ?? l.text }) === 'rtl' ? 0 : (patch.letterSpacing ?? l.letterSpacing),
+          }
           if (l.raster) return LIVE_KEYS.some((k) => k in patch) ? toLive(next) : next
           return RELAYOUT_KEYS.some((k) => k in patch) ? relayout(l, next) : next
         },
@@ -233,7 +286,6 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
     [selectedLayers, updateMany],
   )
 
-  /** Renders the given layers exactly as displayed into one bitmap (doc resolution). */
   const rasterize = useCallback(
     (ids: string[]) => {
       const stage = stageRef.current
@@ -300,6 +352,67 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
     setSelectedIds([merged.id])
     notify(`Merged ${ids.length} layers`)
   }, [doc.layers, selectedIds, rasterize, commit, notify])
+
+  const mergeTextSelection = useCallback(() => {
+    const texts = doc.layers.filter((l): l is TextLayer => selectedIds.includes(l.id) && l.type === 'text')
+    if (texts.length < 2) return
+    const sorted = [...texts].sort((a, b) => a.y - b.y || a.x - b.x)
+    const primary = sorted[0]
+    const combinedText = sorted.map((t) => t.text).join('\n')
+    const x0 = Math.min(...sorted.map((t) => t.x))
+    const y0 = Math.min(...sorted.map((t) => t.y))
+    const mergedBase: TextLayer = {
+      ...primary,
+      id: uid(),
+      name: sorted[0].text.split('\n')[0].slice(0, 28) || 'Combined text',
+      text: combinedText,
+      x: x0,
+      y: y0,
+      raster: null,
+    }
+    const m = measureText(mergedBase)
+    const merged: TextLayer = { ...mergedBase, width: m.width, height: m.height }
+    const ids = new Set(texts.map((t) => t.id))
+    commit((d) => {
+      const firstIdx = d.layers.findIndex((l) => ids.has(l.id))
+      const rest = d.layers.filter((l) => !ids.has(l.id))
+      rest.splice(Math.max(0, firstIdx), 0, merged)
+      return { ...d, layers: rest }
+    })
+    setSelectedIds([merged.id])
+    notify(`Merged ${texts.length} text blocks into one editable layer`)
+  }, [doc.layers, selectedIds, commit, notify])
+
+  const splitTextLines = useCallback(
+    (id: string) => {
+      const l = doc.layers.find((x) => x.id === id)
+      if (!l || l.type !== 'text' || !l.text.includes('\n')) return
+      const lines = l.text.split(/\r?\n/).filter((line) => line.trim().length > 0)
+      if (lines.length < 2) return
+      const lh = l.fontSize * l.lineHeight
+      const created: TextLayer[] = lines.map((line, i) => {
+        const base: TextLayer = {
+          ...l,
+          id: uid(),
+          name: line.slice(0, 28),
+          text: line,
+          y: l.y + i * lh,
+          raster: null,
+        }
+        const m = measureText(base)
+        return { ...base, width: m.width, height: m.height }
+      })
+      commit((d) => {
+        const idx = d.layers.findIndex((x) => x.id === id)
+        const next = [...d.layers]
+        next.splice(idx, 1, ...created)
+        return { ...d, layers: next }
+      })
+      setSelectedIds(created.map((c) => c.id))
+      notify(`Split into ${created.length} text layers`)
+    },
+    [doc.layers, commit, notify],
+  )
 
   const toGraphic = useCallback(
     (id: string) => {
@@ -420,6 +533,132 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
     }, 30)
   }, [])
 
+  const reextractLayer = useCallback(
+    async (l: ImageLayer) => {
+      if (!l.originBox || !doc.background.originalSrc) return notify('No original region linked to this layer')
+      try {
+        const src = await reextractLayerFromOriginal(doc.background.originalSrc, l.originBox, l.kind, l.kind !== 'photo')
+        updateLayer(l.id, (cur) => (cur.type === 'image' ? { ...cur, src } : cur))
+        notify('Restored intact cutout from original photo')
+      } catch {
+        notify('Could not re-extract region')
+      }
+    },
+    [doc.background.originalSrc, updateLayer, notify],
+  )
+
+  const handleCutout = useCallback(
+    async (l: ImageLayer) => {
+      const img = await getImage(l.src)
+      const c = removeFlatBackground(img, img.naturalWidth, img.naturalHeight)
+      updateLayer(l.id, (cur) => (cur.type === 'image' ? { ...cur, src: c.toDataURL('image/png') } : cur))
+      notify('Background removed')
+    },
+    [updateLayer, notify],
+  )
+
+  const handleUpscale = useCallback(
+    async (l: ImageLayer, factor: 2 | 4) => {
+      const img = await getImage(l.src)
+      const c = upscaleCanvas(img, img.naturalWidth, img.naturalHeight, factor)
+      const src = c.toDataURL('image/png')
+      updateLayer(l.id, (cur) => (cur.type === 'image' ? { ...cur, src, pristineSrc: cur.pristineSrc ?? src } : cur))
+      notify(`Upscaled ${factor}× (${c.width} × ${c.height} px)`)
+    },
+    [updateLayer, notify],
+  )
+
+  const handleSmartCrop = useCallback(
+    async (l: ImageLayer, ratio: string) => {
+      const [rw, rh] = ratio.split(':').map(Number)
+      const targetAspect = rw / rh
+      const res = await fetch('/api/ai/smart-crop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: l.src, targetRatio: ratio }),
+      })
+      const data = await res.json().catch(() => ({}))
+      const focalBox = Array.isArray(data.focalBox) && data.focalBox.length === 4 ? data.focalBox : [150, 150, 850, 850]
+      const cx = (Number(focalBox[1]) + Number(focalBox[3])) / 2000 || 0.5
+      const cy = (Number(focalBox[0]) + Number(focalBox[2])) / 2000 || 0.5
+      const img = await getImage(l.src)
+      const ir = img.naturalWidth / img.naturalHeight
+      let left = 0, right = 0, top = 0, bottom = 0
+      if (ir > targetAspect) {
+        const keepW = targetAspect / ir
+        const x0 = Math.max(0, Math.min(1 - keepW, cx - keepW / 2))
+        left = x0
+        right = Math.max(0, 1 - (x0 + keepW))
+      } else {
+        const keepH = ir / targetAspect
+        const y0 = Math.max(0, Math.min(1 - keepH, cy - keepH / 2))
+        top = y0
+        bottom = Math.max(0, 1 - (y0 + keepH))
+      }
+      updateLayer(l.id, (cur) => {
+        if (cur.type !== 'image') return cur
+        const c0 = cur.crop ?? { t: 0, r: 0, b: 0, l: 0 }
+        const fullW = cur.width / (1 - c0.l - c0.r)
+        const fullH = cur.height / (1 - c0.t - c0.b)
+        const fullX = cur.x - c0.l * fullW
+        const fullY = cur.y - c0.t * fullH
+        return {
+          ...cur,
+          crop: { t: top, r: right, b: bottom, l: left },
+          x: fullX + left * fullW,
+          y: fullY + top * fullH,
+          width: fullW * (1 - left - right),
+          height: fullH * (1 - top - bottom),
+        }
+      })
+      notify(`Smart cropped to ${ratio}`)
+    },
+    [updateLayer, notify],
+  )
+
+  const handleSaveProject = useCallback(async () => {
+    setSaving(true)
+    try {
+      let thumb = ''
+      const stage = stageRef.current
+      const overlay = overlayRef.current
+      if (stage) {
+        overlay?.visible(false)
+        thumb = stage.toDataURL({ pixelRatio: Math.min(0.45, 360 / Math.max(doc.width, doc.height)) / zoom, mimeType: 'image/jpeg', quality: 0.78 })
+        overlay?.visible(true)
+        stage.batchDraw()
+      }
+      const saved = await saveProject(doc, thumb)
+      commit((d) => ({ ...d, id: saved.id, updatedAt: saved.updatedAt }), 'save-meta')
+      setSavedAt(saved.updatedAt)
+      notify('Project saved to your Studio Library')
+    } catch {
+      notify('Could not save project locally')
+    } finally {
+      setSaving(false)
+    }
+  }, [doc, zoom, commit, notify])
+
+  const handleRescan = useCallback(
+    async (hint?: string) => {
+      if (!doc.background.originalSrc) return notify('No source photo to re-scan')
+      const nextDoc = await analyzeImage(doc.background.originalSrc, doc.name, () => {}, { hint })
+      commit(() => ({ ...nextDoc, id: doc.id, updatedAt: Date.now() }))
+      setSelectedIds([])
+      notify(nextDoc.aiInsights?.aiUsed ? 'Re-scanned with AI Vision' : 'Re-scanned in local mode')
+    },
+    [doc.background.originalSrc, doc.name, doc.id, commit, notify],
+  )
+
+  const resizeCanvas = (w: number, h: number) => {
+    const nw = Math.max(100, Math.min(6000, Math.round(w)))
+    const nh = Math.max(100, Math.min(6000, Math.round(h)))
+    commit((d) => ({ ...d, width: nw, height: nh }))
+    setResizeOpen(false)
+    setZoomMode('fit')
+    notify(`Canvas resized to ${nw} × ${nh} px`)
+  }
+
   const addImageFromFile = useCallback(
     async (file: File) => {
       try {
@@ -466,6 +705,11 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
       const typing = isTyping(e.target)
       const mod = e.metaKey || e.ctrlKey
       const key = e.key.toLowerCase()
+      if (mod && key === 's') {
+        e.preventDefault()
+        handleSaveProject()
+        return
+      }
       if (mod && key === 'z' && !typing) {
         e.preventDefault()
         if (e.shiftKey) h.redo()
@@ -526,11 +770,11 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('paste', onPaste)
     }
-  }, [refineId, selectedLayers, doc.layers, h, deleteLayers, insertCopies, mergeSelection, updateMany, notify, addImageFromFile])
+  }, [refineId, selectedLayers, doc.layers, h, deleteLayers, insertCopies, mergeSelection, updateMany, notify, addImageFromFile, handleSaveProject])
 
   /* ------------------------------------------------------------- export */
 
-  const exportAs = async (type: 'png' | 'jpg' | 'json') => {
+  const exportAs = async (type: 'png' | 'png2x' | 'jpg' | 'json') => {
     setExportOpen(false)
     const base = doc.name.replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '') || 'design'
     if (type === 'json') {
@@ -546,11 +790,12 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
     setExporting(true)
     try {
       overlay?.visible(false)
-      const target = Math.min(doc.exportScale, 8000 / Math.max(doc.width, doc.height))
+      const mult = type === 'png2x' ? 2 : 1
+      const target = Math.min(doc.exportScale * mult, 8000 / Math.max(doc.width, doc.height))
       const url = stage.toDataURL({ pixelRatio: target / zoom, mimeType: 'image/png' })
       overlay?.visible(true)
       stage.batchDraw()
-      if (type === 'png') downloadURL(url, `${base}.png`)
+      if (type === 'png' || type === 'png2x') downloadURL(url, `${base}${type === 'png2x' ? '@2x' : ''}.png`)
       else {
         const img = await getImage(url)
         const c = document.createElement('canvas')
@@ -584,82 +829,154 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
 
   const zoomTo = (z: number) => setZoomMode(Math.max(0.05, Math.min(4, Math.round(z * 100) / 100)))
 
+  const navItems: [Tab, typeof Sparkles, string][] = [
+    ['ai', Sparkles, 'Magic AI'],
+    ['templates', LayoutTemplate, 'Templates'],
+    ['elements', Shapes, 'Elements'],
+    ['text', Type, 'Text'],
+    ['uploads', Upload, 'Uploads'],
+    ['layers', Layers, 'Layers'],
+    ['background', ImageIcon, 'Backdrop'],
+  ]
+
   return (
     <div className="flex h-screen flex-col bg-zinc-100 text-zinc-900">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-zinc-200 bg-white px-3">
-        <button type="button" onClick={onExit} className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-zinc-50" title="Back to start">
+      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-zinc-200 bg-white px-3">
+        <button type="button" onClick={onExit} className="flex items-center gap-2 rounded-lg px-2 py-1 text-zinc-700 hover:bg-zinc-100" title="Back to Studio Hub">
+          <ArrowLeft className="h-4 w-4 text-zinc-500" />
           <Logo />
         </button>
         <div className="h-5 w-px bg-zinc-200" />
         <input
           value={doc.name}
           onChange={(e) => commit((d) => ({ ...d, name: e.target.value }), 'name')}
-          className="h-8 w-56 min-w-0 rounded-md border border-transparent px-2 text-[13px] font-medium text-zinc-800 outline-none hover:border-zinc-200 focus:border-violet-400"
+          className="h-8 w-44 min-w-0 rounded-md border border-transparent px-2 text-[13px] font-semibold text-zinc-800 outline-none hover:border-zinc-200 focus:border-violet-400 sm:w-56"
           aria-label="Design name"
         />
-        <div className="ml-auto flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           <IconBtn label="Undo (Ctrl+Z)" onClick={h.undo} disabled={!h.canUndo}>
             <Undo2 className="h-4 w-4" />
           </IconBtn>
           <IconBtn label="Redo (Ctrl+Shift+Z)" onClick={h.redo} disabled={!h.canRedo}>
             <Redo2 className="h-4 w-4" />
           </IconBtn>
-          <div className="mx-2 h-5 w-px bg-zinc-200" />
-          <IconBtn label="Zoom out" onClick={() => zoomTo(zoom / 1.2)}>
-            <Minus className="h-4 w-4" />
-          </IconBtn>
-          <button type="button" onClick={() => setZoomMode('fit')} className="h-8 w-14 rounded-md text-[12px] tabular-nums text-zinc-700 hover:bg-zinc-100" title="Fit to screen">
-            {Math.round(zoom * 100)}%
+        </div>
+
+        <div className="relative hidden md:block">
+          <button
+            type="button"
+            onClick={() => setResizeOpen((v) => !v)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-500" />
+            Resize
           </button>
-          <IconBtn label="Zoom in" onClick={() => zoomTo(zoom * 1.2)}>
-            <Plus className="h-4 w-4" />
-          </IconBtn>
-          <IconBtn label="Fit to screen" onClick={() => setZoomMode('fit')} active={zoomMode === 'fit'}>
-            <Maximize className="h-4 w-4" />
-          </IconBtn>
-          <div className="mx-2 h-5 w-px bg-zinc-200" />
+          {resizeOpen && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setResizeOpen(false)} />
+              <div className="absolute left-0 top-10 z-40 w-64 rounded-xl border border-zinc-200 bg-white p-3 shadow-xl">
+                <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Canvas Presets</div>
+                <div className="space-y-1">
+                  {CANVAS_PRESETS.map((pr) => (
+                    <button
+                      key={pr.label}
+                      type="button"
+                      onClick={() => resizeCanvas(pr.w, pr.h)}
+                      className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[12px] text-zinc-800 hover:bg-violet-50 hover:text-violet-800"
+                    >
+                      <span>{pr.label}</span>
+                      <span className="font-mono text-[10px] text-zinc-400">
+                        {pr.w}×{pr.h}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-3 border-t border-zinc-100 pt-2.5">
+                  <div className="mb-1.5 text-[11px] font-semibold text-zinc-600">Custom (px)</div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      value={customW}
+                      onChange={(e) => setCustomW(e.target.value)}
+                      className="h-7 w-20 rounded border border-zinc-200 px-2 font-mono text-[12px]"
+                      aria-label="Width"
+                    />
+                    <span className="text-zinc-400">×</span>
+                    <input
+                      value={customH}
+                      onChange={(e) => setCustomH(e.target.value)}
+                      className="h-7 w-20 rounded border border-zinc-200 px-2 font-mono text-[12px]"
+                      aria-label="Height"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => resizeCanvas(Number(customW) || doc.width, Number(customH) || doc.height)}
+                      className="h-7 rounded bg-zinc-900 px-2.5 text-[11px] font-medium text-white hover:bg-zinc-800"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="ml-auto flex items-center gap-1.5">
           {hasSource && (
             <button
               type="button"
               onPointerDown={() => setCompare(true)}
               onPointerUp={() => setCompare(false)}
               onPointerLeave={() => setCompare(false)}
-              className={`inline-flex h-9 select-none items-center gap-2 rounded-lg border px-3 text-[13px] font-medium transition-colors ${
+              className={`hidden h-9 select-none items-center gap-1.5 rounded-lg border px-3 text-[12px] font-medium transition-colors lg:inline-flex ${
                 compare ? 'border-violet-300 bg-violet-50 text-violet-800' : 'border-zinc-200 text-zinc-700 hover:bg-zinc-50'
               }`}
-              title="Hold to compare with the original"
+              title="Hold to compare with original photo"
             >
               <ScanEye className="h-4 w-4" />
-              Hold to compare
+              Compare
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={handleSaveProject}
+            disabled={saving}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-[12px] font-medium text-zinc-800 transition-colors hover:bg-zinc-50 disabled:opacity-50"
+            title="Save reusable project (Ctrl+S)"
+          >
+            {savedAt ? <BookmarkCheck className="h-4 w-4 text-emerald-600" /> : <Save className="h-4 w-4 text-zinc-600" />}
+            <span className="hidden sm:inline">{saving ? 'Saving...' : 'Save project'}</span>
+          </button>
+
           <div className="relative">
             <button
               type="button"
               onClick={() => setExportOpen((v) => !v)}
               disabled={exporting}
-              className="inline-flex h-9 items-center gap-2 rounded-lg bg-zinc-900 px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-700 px-3.5 text-[12px] font-semibold text-white transition-colors hover:bg-violet-800 disabled:opacity-50"
               aria-expanded={exportOpen}
             >
               <Download className="h-4 w-4" />
               {exporting ? 'Exporting...' : 'Export'}
-              <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+              <ChevronDown className="h-3.5 w-3.5 opacity-75" />
             </button>
             {exportOpen && (
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setExportOpen(false)} />
                 <div className="absolute right-0 top-11 z-40 w-64 overflow-hidden rounded-xl border border-zinc-200 bg-white p-1.5 shadow-xl shadow-zinc-900/10">
                   {[
-                    { t: 'png' as const, title: 'PNG', desc: `Lossless · ${Math.round(doc.width * Math.min(doc.exportScale, 8000 / Math.max(doc.width, doc.height)))} px wide` },
-                    { t: 'jpg' as const, title: 'JPG', desc: 'Smaller file · white backdrop' },
-                    { t: 'json' as const, title: 'Editable template', desc: 'Re-open later in Strata' },
+                    { t: 'png' as const, title: 'PNG (Standard)', desc: `Lossless · ${Math.round(doc.width * doc.exportScale)} px wide` },
+                    { t: 'png2x' as const, title: 'PNG (2× Ultra Crisp)', desc: `Retina print · up to ${Math.min(8000, Math.round(doc.width * doc.exportScale * 2))} px` },
+                    { t: 'jpg' as const, title: 'JPG (95% Quality)', desc: 'Compact shareable image' },
+                    { t: 'json' as const, title: 'Strata Project (.json)', desc: 'Reusable layered file' },
                   ].map((o) => (
                     <button key={o.t} type="button" onClick={() => exportAs(o.t)} className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-zinc-50">
                       <span className="flex h-8 w-8 items-center justify-center rounded-md bg-zinc-100 text-zinc-600">
                         {o.t === 'json' ? <FileJson className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}
                       </span>
                       <span>
-                        <span className="block text-[13px] font-medium text-zinc-900">{o.title}</span>
+                        <span className="block text-[12px] font-semibold text-zinc-900">{o.title}</span>
                         <span className="block text-[11px] text-zinc-500">{o.desc}</span>
                       </span>
                     </button>
@@ -672,85 +989,185 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <nav className="flex w-[68px] shrink-0 flex-col items-center gap-1 border-r border-zinc-200 bg-white py-3" aria-label="Panels">
-          {(
-            [
-              ['layers', Layers, 'Layers'],
-              ['add', SquarePlus, 'Add'],
-              ['background', ImageIcon, 'Backdrop'],
-            ] as const
-          ).map(([id, Icon, label]) => (
+        <nav className="flex w-[72px] shrink-0 flex-col items-center gap-1 border-r border-zinc-200 bg-white py-2.5" aria-label="Studio tools">
+          {navItems.map(([id, Icon, label]) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
               aria-pressed={tab === id}
-              className={`flex w-14 flex-col items-center gap-1 rounded-lg py-2 text-[10px] font-medium transition-colors ${
-                tab === id ? 'bg-violet-50 text-violet-700' : 'text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800'
+              className={`flex w-[58px] flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium transition-colors ${
+                tab === id ? 'bg-violet-50 text-violet-700' : 'text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900'
               }`}
             >
               <Icon className="h-[18px] w-[18px]" />
               {label}
             </button>
           ))}
-          <div className="flex-1" />
-          <button type="button" onClick={onExit} className="flex w-14 flex-col items-center gap-1 rounded-lg py-2 text-[10px] font-medium text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800">
-            <FilePlus2 className="h-[18px] w-[18px]" />
-            New
-          </button>
         </nav>
 
-        <aside className="w-[272px] shrink-0 overflow-y-auto border-r border-zinc-200 bg-white">
-          {tab === 'layers' && (
-            <LayersPanel
-              layers={doc.layers}
-              selectedIds={selectedIds}
-              onSelect={select}
-              onHover={setHoveredId}
-              onUpdate={(id, fn) => updateLayer(id, fn)}
-              onMove={moveLayer}
+        <aside className="w-[280px] shrink-0 overflow-y-auto border-r border-zinc-200 bg-white">
+          {tab === 'ai' && (
+            <AiPanel
+              doc={doc}
+              selectedLayer={selected}
+              hasSource={hasSource}
+              onCommit={commit}
+              onAddLayer={addLayer}
+              onRescan={handleRescan}
+              notify={notify}
             />
           )}
-          {tab === 'add' && <AddPanel doc={doc} onAdd={addLayer} notify={notify} />}
+          {tab === 'templates' && (
+            <div className="p-4">
+              <h2 className="text-[13px] font-semibold text-zinc-900">Templates & Saved</h2>
+              <p className="mt-0.5 text-[12px] text-zinc-500">Load a starter template or reopen a saved design.</p>
+              <div className="mt-4 space-y-2.5">
+                {STUDIO_TEMPLATES.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={async () => {
+                      const nextDoc = await t.buildDoc()
+                      commit(() => nextDoc)
+                      setSelectedIds([])
+                      setZoomMode('fit')
+                      notify(`Loaded "${t.title}"`)
+                    }}
+                    className="w-full overflow-hidden rounded-xl border border-zinc-200 text-left transition-colors hover:border-violet-400"
+                  >
+                    {t.imageUrl ? (
+                      <img src={t.imageUrl} alt={t.title} referrerPolicy="no-referrer" className="h-24 w-full object-cover" />
+                    ) : (
+                      <div className="flex h-20 items-center justify-center bg-gradient-to-br from-emerald-900 to-teal-950 font-semibold text-amber-200">
+                        اردو ڈیزائن · RTL
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between px-2.5 py-2">
+                      <span className="text-[12px] font-semibold text-zinc-900">{t.title}</span>
+                      <span className="text-[10px] text-zinc-400">{t.category}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+              {savedProjects.length > 0 && (
+                <div className="mt-6 border-t border-zinc-100 pt-4">
+                  <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Saved Projects</h3>
+                  <div className="space-y-1.5">
+                    {savedProjects.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={async () => {
+                          const loaded = await getProject(p.id)
+                          if (loaded) {
+                            commit(() => loaded.doc)
+                            setSelectedIds([])
+                            setZoomMode('fit')
+                            notify(`Loaded "${loaded.name}"`)
+                          }
+                        }}
+                        className="w-full rounded-lg border border-zinc-200 px-2.5 py-2 text-left text-[12px] transition-colors hover:border-violet-400 hover:bg-violet-50/40"
+                      >
+                        <div className="truncate font-medium text-zinc-900">{p.name}</div>
+                        <div className="text-[10px] text-zinc-400">
+                          {p.width}×{p.height} · {p.layerCount} layers
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {tab === 'elements' && <ElementsPanel doc={doc} onAdd={addLayer} onUpdateBg={updateBg} notify={notify} />}
+          {tab === 'text' && <AddPanel doc={doc} mode="text" onAdd={addLayer} onCommit={commit} notify={notify} />}
+          {tab === 'uploads' && <AddPanel doc={doc} mode="uploads" onAdd={addLayer} notify={notify} />}
+          {tab === 'layers' && (
+            <LayersPanel layers={doc.layers} selectedIds={selectedIds} onSelect={select} onHover={setHoveredId} onUpdate={(id, fn) => updateLayer(id, fn)} onMove={moveLayer} />
+          )}
           {tab === 'background' && <BackgroundPanel bg={doc.background} palette={palette} hasSource={hasSource} onChange={updateBg} notify={notify} />}
         </aside>
 
-        <main
-          ref={mainRef}
-          className="canvas-grid relative min-w-0 flex-1 overflow-auto"
-          onWheel={(e) => {
-            if (!(e.ctrlKey || e.metaKey)) return
-            zoomTo(zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08))
-          }}
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setSelectedIds([])
-          }}
-        >
-          <div className="flex min-h-full min-w-full items-center justify-center p-12" onMouseDown={(e) => e.target === e.currentTarget && setSelectedIds([])}>
-            <div className={`shadow-[0_1px_2px_rgba(0,0,0,0.06),0_12px_40px_-12px_rgba(24,24,27,0.25)] ${doc.background.mode === 'transparent' ? 'checker' : 'bg-white'}`}>
-              <CanvasStage
-                doc={doc}
-                zoom={zoom}
-                selectedIds={selectedIds}
-                hoveredId={hoveredId}
-                compare={compare}
-                stageRef={stageRef}
-                overlayRef={overlayRef}
-                onSelect={select}
-                onSelectMany={setSelectedIds}
-                onChange={updateLayer}
-                onTextEdit={focusText}
-              />
-            </div>
-          </div>
-          {compare && (
-            <div className="pointer-events-none fixed left-1/2 top-20 z-20 -translate-x-1/2 rounded-full bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white shadow-lg">
-              Original image
-            </div>
-          )}
-        </main>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <ContextToolbar
+            doc={doc}
+            layer={selected}
+            selectedCount={selectedLayers.length}
+            onUpdateText={(patch, key) => selected && updateText(selected.id, patch, key)}
+            onUpdateLayer={(fn, key) => selected && updateLayer(selected.id, fn, key)}
+            onDelete={() => deleteLayers(selectedIds)}
+            onDuplicate={() => insertCopies(selectedLayers, 24)}
+            onCutout={handleCutout}
+            onUpscale={handleUpscale}
+            onSmartCrop={handleSmartCrop}
+            onReextract={reextractLayer}
+            onRefine={() => selected && openRefine(selected.id)}
+            onOpenAiLayout={() => setTab('ai')}
+            onOpenResize={() => setResizeOpen(true)}
+          />
 
-        <aside className="w-[288px] shrink-0 overflow-y-auto border-l border-zinc-200 bg-white">
+          <main
+            ref={mainRef}
+            className="canvas-grid relative min-h-0 min-w-0 flex-1 overflow-auto"
+            onWheel={(e) => {
+              if (!(e.ctrlKey || e.metaKey)) return
+              zoomTo(zoom * (e.deltaY < 0 ? 1.08 : 1 / 1.08))
+            }}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setSelectedIds([])
+            }}
+          >
+            <div className="flex min-h-full min-w-full items-center justify-center p-12" onMouseDown={(e) => e.target === e.currentTarget && setSelectedIds([])}>
+              <div className={`shadow-[0_1px_2px_rgba(0,0,0,0.06),0_12px_40px_-12px_rgba(24,24,27,0.25)] ${doc.background.mode === 'transparent' ? 'checker' : 'bg-white'}`}>
+                <CanvasStage
+                  doc={doc}
+                  zoom={zoom}
+                  selectedIds={selectedIds}
+                  hoveredId={hoveredId}
+                  compare={compare}
+                  stageRef={stageRef}
+                  overlayRef={overlayRef}
+                  onSelect={select}
+                  onSelectMany={setSelectedIds}
+                  onChange={updateLayer}
+                  onTextEdit={focusText}
+                />
+              </div>
+            </div>
+            {compare && (
+              <div className="pointer-events-none fixed left-1/2 top-28 z-20 -translate-x-1/2 rounded-full bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white shadow-lg">
+                Original image
+              </div>
+            )}
+          </main>
+
+          <footer className="flex h-9 shrink-0 items-center justify-between border-t border-zinc-200 bg-white px-4 text-[11px] text-zinc-500">
+            <div className="flex items-center gap-3">
+              <span className="font-mono tabular-nums">
+                {Math.round(doc.width)} × {Math.round(doc.height)} px
+              </span>
+              <span>{doc.layers.length} layers</span>
+              {doc.aiInsights?.aiUsed && <span className="text-violet-700">AI Vision assisted</span>}
+            </div>
+            <div className="flex items-center gap-1">
+              <IconBtn label="Zoom out" onClick={() => zoomTo(zoom / 1.15)} className="h-7 min-w-7">
+                <Minus className="h-3.5 w-3.5" />
+              </IconBtn>
+              <button type="button" onClick={() => setZoomMode('fit')} className="h-7 w-12 rounded text-[11px] font-medium tabular-nums text-zinc-700 hover:bg-zinc-100">
+                {Math.round(zoom * 100)}%
+              </button>
+              <IconBtn label="Zoom in" onClick={() => zoomTo(zoom * 1.15)} className="h-7 min-w-7">
+                <Plus className="h-3.5 w-3.5" />
+              </IconBtn>
+              <IconBtn label="Fit to screen" onClick={() => setZoomMode('fit')} active={zoomMode === 'fit'} className="h-7 min-w-7">
+                <Maximize className="h-3.5 w-3.5" />
+              </IconBtn>
+            </div>
+          </footer>
+        </div>
+
+        <aside className="w-[292px] shrink-0 overflow-y-auto border-l border-zinc-200 bg-white">
           {selected ? (
             <Inspector
               key={selected.id}
@@ -764,6 +1181,8 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               onAlign={align}
               onRefine={() => openRefine(selected.id)}
               onToGraphic={() => toGraphic(selected.id)}
+              onSplitTextLines={() => splitTextLines(selected.id)}
+              onReextract={reextractLayer}
               textRef={textRef}
               notify={notify}
             />
@@ -773,12 +1192,13 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               onAlign={align}
               onDistribute={distribute}
               onMerge={mergeSelection}
+              onMergeText={mergeTextSelection}
               onDuplicate={() => insertCopies(selectedLayers, 24)}
               onDelete={() => deleteLayers(selectedLayers.map((l) => l.id))}
               onOpacity={(v) => updateMany(selectedLayers.map((l) => l.id), (l) => ({ ...l, opacity: v }), 'multi-opacity')}
             />
           ) : (
-            <DocSummary counts={counts} hasSource={hasSource} doc={doc} />
+            <DocSummary counts={counts} hasSource={hasSource} doc={doc} onOpenAi={() => setTab('ai')} />
           )}
         </aside>
       </div>
@@ -788,7 +1208,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
       )}
 
       {toast && (
-        <div role="status" className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full bg-zinc-900 px-4 py-2 text-[13px] font-medium text-white shadow-lg">
+        <div role="status" className="fixed bottom-12 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-zinc-900 px-4 py-2 text-[12px] font-medium text-white shadow-lg">
           {toast}
         </div>
       )}
@@ -796,23 +1216,33 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   )
 }
 
-function DocSummary({ counts, hasSource, doc }: { counts: Record<string, number>; hasSource: boolean; doc: Doc }) {
+function DocSummary({ counts, hasSource, doc, onOpenAi }: { counts: Record<string, number>; hasSource: boolean; doc: Doc; onOpenAi: () => void }) {
   const rows = [
     ['Text blocks', counts.text],
     ['Graphics & shapes', counts.graphic + counts.shape],
     ['Logos', counts.logo],
-    ['Icons & emoji', counts.icon],
+    ['Icons & stickers', counts.icon],
     ['Photos', counts.photo],
     ['Uploads', counts.upload],
   ].filter(([, n]) => (n as number) > 0)
   return (
     <div className="p-4">
-      <h2 className="text-[13px] font-semibold text-zinc-900">{hasSource ? 'Magic Layers' : 'Design'}</h2>
+      <h2 className="text-[13px] font-semibold text-zinc-900">{hasSource ? 'Magic Layers' : 'Design Canvas'}</h2>
       <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
         {hasSource
-          ? 'Your image has been separated into editable layers. Select anything on the canvas to edit it.'
-          : 'Select an element on the canvas to edit it, or add new ones from the Add tab.'}
+          ? 'Click any layer to edit Urdu/English text, curve titles, upscale photos, or fix detections.'
+          : 'Select an element on the canvas or add shapes, templates, and AI graphics from the left rail.'}
       </p>
+      {hasSource && (
+        <button
+          type="button"
+          onClick={onOpenAi}
+          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-[12px] font-semibold text-violet-800 hover:bg-violet-100"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          Open Magic AI & Auto Layout
+        </button>
+      )}
       <dl className="mt-4 divide-y divide-zinc-100 rounded-xl border border-zinc-200">
         {rows.map(([k, v]) => (
           <div key={k as string} className="flex items-center justify-between px-3 py-2.5 text-[12px]">
@@ -822,7 +1252,7 @@ function DocSummary({ counts, hasSource, doc }: { counts: Record<string, number>
         ))}
         <div className="flex items-center justify-between px-3 py-2.5 text-[12px]">
           <dt className="text-zinc-500">Canvas</dt>
-          <dd className="font-medium tabular-nums text-zinc-900">
+          <dd className="font-mono text-[11px] font-medium tabular-nums text-zinc-900">
             {Math.round(doc.width * doc.exportScale)} × {Math.round(doc.height * doc.exportScale)}
           </dd>
         </div>
@@ -830,6 +1260,7 @@ function DocSummary({ counts, hasSource, doc }: { counts: Record<string, number>
       <h3 className="mb-2 mt-6 text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-500">Shortcuts</h3>
       <ul className="space-y-1.5 text-[12px] text-zinc-600">
         {[
+          ['Save project', 'Ctrl S'],
           ['Undo / Redo', 'Ctrl Z / Ctrl ⇧ Z'],
           ['Duplicate', 'Ctrl D'],
           ['Copy / Paste', 'Ctrl C / V'],
@@ -837,12 +1268,11 @@ function DocSummary({ counts, hasSource, doc }: { counts: Record<string, number>
           ['Merge selection', 'Ctrl E'],
           ['Delete', 'Del'],
           ['Nudge', 'Arrows (⇧ ×10)'],
-          ['Edit text', 'Double-click'],
           ['Zoom', 'Ctrl + scroll'],
         ].map(([a, b]) => (
           <li key={a} className="flex justify-between">
             <span>{a}</span>
-            <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 font-sans text-[11px] text-zinc-500">{b}</kbd>
+            <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 font-mono text-[10px] text-zinc-500">{b}</kbd>
           </li>
         ))}
       </ul>

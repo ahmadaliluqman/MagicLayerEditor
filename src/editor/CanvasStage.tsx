@@ -1,11 +1,11 @@
 import type Konva from 'konva'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Image as KImage, Layer as KLayer, Line, Rect, Shape, Stage, Text as KText, Transformer } from 'react-konva'
-import { fontStyleOf } from '../lib/text'
+import { cssFont, effectiveDir, fontStyleOf } from '../lib/text'
 import { displayText, type Background, type Doc, type ImageLayer, type Layer, type ShapeLayer, type TextLayer } from '../lib/types'
 import { processImage, useImage } from './imaging'
 
-const ACCENT = '#7c3aed'
+const ACCENT = '#6D28D9'
 
 type Props = {
   doc: Doc
@@ -32,6 +32,7 @@ export default function CanvasStage(p: Props) {
   const trRef = useRef<Konva.Transformer>(null)
   const [guides, setGuides] = useState<Guide[]>([])
   const [marquee, setMarquee] = useState<Marquee | null>(null)
+  const [fontTick, setFontTick] = useState(0)
   const gesture = useRef({ id: 0, active: 0 })
   const selectedSet = useMemo(() => new Set(p.selectedIds), [p.selectedIds])
   const selected = doc.layers.filter((l) => selectedSet.has(l.id))
@@ -51,12 +52,14 @@ export default function CanvasStage(p: Props) {
   })
 
   useEffect(() => {
-    const redraw = () => p.stageRef.current?.batchDraw()
+    const redraw = () => {
+      setFontTick((t) => t + 1)
+      p.stageRef.current?.batchDraw()
+    }
     document.fonts.addEventListener('loadingdone', redraw)
     return () => document.fonts.removeEventListener('loadingdone', redraw)
   }, [p.stageRef])
 
-  // marquee selection finishes even if the pointer is released outside the canvas
   useEffect(() => {
     if (!marquee) return
     const onMove = (e: PointerEvent) => {
@@ -90,7 +93,6 @@ export default function CanvasStage(p: Props) {
     }
   }, [marquee, zoom, doc.layers, p])
 
-  /** Smart guides: snap to canvas center/edges and to other layers' edges and centers. */
   const snap = (node: Konva.Node, l: Layer) => {
     if (p.selectedIds.length > 1 || l.rotation % 360 !== 0) return
     const thr = 6 / zoom
@@ -175,14 +177,16 @@ export default function CanvasStage(p: Props) {
         l.id,
         (cur) => {
           const base = { ...cur, x: n.x(), y: n.y(), rotation: n.rotation() }
-          if (cur.type === 'text')
+          if (cur.type === 'text') {
+            const dir = effectiveDir(cur)
             return {
               ...(base as TextLayer),
               fontSize: Math.max(4, Math.round(cur.fontSize * sy * 10) / 10),
-              letterSpacing: cur.letterSpacing * sy,
+              letterSpacing: dir === 'rtl' ? 0 : cur.letterSpacing * sy,
               width: cur.width * sx,
               height: cur.height * sy,
             }
+          }
           return { ...base, width: Math.max(4, cur.width * sx), height: Math.max(4, cur.height * sy) } as Layer
         },
         key,
@@ -192,9 +196,15 @@ export default function CanvasStage(p: Props) {
 
   const transformerProps = useMemo(() => {
     if (single && single.type === 'shape')
-      return { keepRatio: false, enabledAnchors: ['top-left', 'top-center', 'top-right', 'middle-right', 'middle-left', 'bottom-left', 'bottom-center', 'bottom-right'] }
+      return {
+        keepRatio: false,
+        enabledAnchors: ['top-left', 'top-center', 'top-right', 'middle-right', 'middle-left', 'bottom-left', 'bottom-center', 'bottom-right'],
+      }
     if (single && single.type === 'image')
-      return { keepRatio: true, enabledAnchors: ['top-left', 'top-center', 'top-right', 'middle-right', 'middle-left', 'bottom-left', 'bottom-center', 'bottom-right'] }
+      return {
+        keepRatio: true,
+        enabledAnchors: ['top-left', 'top-center', 'top-right', 'middle-right', 'middle-left', 'bottom-left', 'bottom-center', 'bottom-right'],
+      }
     return { keepRatio: true, enabledAnchors: ['top-left', 'top-right', 'bottom-left', 'bottom-right'] }
   }, [single])
 
@@ -224,7 +234,7 @@ export default function CanvasStage(p: Props) {
           const c = common(l)
           if (l.type === 'image') return <ImageNode key={l.id} layer={l} common={c} />
           if (l.type === 'shape') return <ShapeNode key={l.id} layer={l} common={c} />
-          return <TextNode key={l.id} layer={l} common={c} onEdit={() => p.onTextEdit(l.id)} />
+          return <TextNode key={l.id} layer={l} common={c} fontTick={fontTick} onEdit={() => p.onTextEdit(l.id)} />
         })}
       </KLayer>
       <KLayer ref={p.overlayRef} scaleX={zoom} scaleY={zoom}>
@@ -260,7 +270,7 @@ export default function CanvasStage(p: Props) {
             y={Math.min(marquee.y0, marquee.y1)}
             width={Math.abs(marquee.x1 - marquee.x0)}
             height={Math.abs(marquee.y1 - marquee.y0)}
-            fill="rgba(124,58,237,0.08)"
+            fill="rgba(109,40,217,0.08)"
             stroke={ACCENT}
             strokeWidth={1 / zoom}
             listening={false}
@@ -342,15 +352,164 @@ function ImageNode({ layer, common }: { layer: ImageLayer; common: CommonProps }
   return <KImage {...common} image={out} width={layer.width} height={layer.height} crop={crop} cornerRadius={layer.cornerRadius ?? 0} />
 }
 
-function TextNode({ layer, common, onEdit }: { layer: TextLayer; common: CommonProps; onEdit: () => void }) {
+function renderAdvancedTextCanvas(layer: TextLayer): HTMLCanvasElement {
+  const dpr = 2
+  const w = Math.max(8, Math.ceil(layer.width))
+  const h = Math.max(8, Math.ceil(layer.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = w * dpr
+  canvas.height = h * dpr
+  const ctx = canvas.getContext('2d')!
+  ctx.scale(dpr, dpr)
+
+  const dir = effectiveDir(layer)
+  const isRtl = dir === 'rtl'
+  ctx.direction = dir
+  ctx.font = cssFont(layer)
+  ctx.textBaseline = 'middle'
+
+  const getFill = () => {
+    if (layer.fillMode === 'gradient' && layer.gradient) {
+      const a = (layer.gradient.angle * Math.PI) / 180
+      const dx = Math.sin(a)
+      const dy = -Math.cos(a)
+      const len = (Math.abs(w * dx) + Math.abs(h * dy)) / 2
+      const g = ctx.createLinearGradient(w / 2 - dx * len, h / 2 - dy * len, w / 2 + dx * len, h / 2 + dy * len)
+      g.addColorStop(0, layer.gradient.from)
+      g.addColorStop(1, layer.gradient.to)
+      return g
+    }
+    return layer.fill
+  }
+
+  const textStr = displayText(layer)
+  const lines = textStr.split(/\r?\n/)
+  const curve = layer.curve ?? 0
+
+  if (Math.abs(curve) > 1) {
+    // Curved arc text rendering
+    const singleLine = lines.join(' ')
+    const chars = isRtl ? [...singleLine] : [...singleLine]
+    const totalW = Math.max(20, ctx.measureText(singleLine).width + (!isRtl ? layer.letterSpacing * Math.max(0, chars.length - 1) : 0))
+    const maxAngle = (Math.abs(curve) / 100) * Math.PI * 1.15
+    const radius = Math.max(totalW / Math.max(0.15, maxAngle), layer.fontSize * 1.2)
+    const cx = w / 2
+    const up = curve > 0
+    const cy = up ? h * 0.55 + radius - layer.fontSize * 0.25 : h * 0.45 - radius + layer.fontSize * 0.25
+    const arcSpan = totalW / radius
+
+    ctx.fillStyle = getFill()
+    if (layer.strokeWidth && layer.strokeWidth > 0) {
+      ctx.strokeStyle = layer.stroke || '#000000'
+      ctx.lineWidth = layer.strokeWidth * 2
+      ctx.lineJoin = 'round'
+    }
+
+    if (isRtl) {
+      // For Urdu/Arabic cursive ligatures on curved paths, draw connected chunks or rotate along arc
+      let cursor = 0
+      const words = singleLine.split(/(\s+)/)
+      const wordWidths = words.map((wd) => ctx.measureText(wd).width)
+      const sumW = wordWidths.reduce((a, b) => a + b, 0)
+      for (let i = 0; i < words.length; i++) {
+        const ww = wordWidths[i]
+        const frac = (cursor + ww / 2) / Math.max(1, sumW)
+        const theta = up ? -Math.PI / 2 + (0.5 - frac) * arcSpan : Math.PI / 2 - (0.5 - frac) * arcSpan
+        ctx.save()
+        ctx.translate(cx + Math.cos(theta) * radius, cy + Math.sin(theta) * radius)
+        ctx.rotate(up ? theta + Math.PI / 2 : theta - Math.PI / 2)
+        ctx.textAlign = 'center'
+        if (layer.strokeWidth && layer.strokeWidth > 0) ctx.strokeText(words[i], 0, 0)
+        ctx.fillText(words[i], 0, 0)
+        ctx.restore()
+        cursor += ww
+      }
+    } else {
+      let cursor = 0
+      for (const ch of chars) {
+        const cw = ctx.measureText(ch).width + layer.letterSpacing
+        const frac = (cursor + cw / 2) / totalW
+        const theta = up ? -Math.PI / 2 + (frac - 0.5) * arcSpan : Math.PI / 2 - (frac - 0.5) * arcSpan
+        ctx.save()
+        ctx.translate(cx + Math.cos(theta) * radius, cy + Math.sin(theta) * radius)
+        ctx.rotate(up ? theta + Math.PI / 2 : theta - Math.PI / 2)
+        ctx.textAlign = 'center'
+        if (layer.strokeWidth && layer.strokeWidth > 0) ctx.strokeText(ch, 0, 0)
+        ctx.fillText(ch, 0, 0)
+        ctx.restore()
+        cursor += cw
+      }
+    }
+    return canvas
+  }
+
+  // Straight multi-line rendering (handles Gradient fill + crisp RTL Urdu Nastaliq)
+  const isUrdu = /Nastaliq|Gulzar/i.test(layer.fontFamily)
+  const lh = Math.max(layer.lineHeight, isUrdu ? 1.55 : layer.lineHeight) * layer.fontSize
+  const totalBlockH = lines.length * lh
+  const startY = (h - totalBlockH) / 2 + lh / 2
+  const padX = isUrdu ? 8 : 3
+  const anchorX = layer.align === 'center' ? w / 2 : layer.align === 'right' ? w - padX : padX
+  ctx.textAlign = layer.align
+
+  ctx.fillStyle = getFill()
+  if (layer.strokeWidth && layer.strokeWidth > 0) {
+    ctx.strokeStyle = layer.stroke || '#000000'
+    ctx.lineWidth = layer.strokeWidth * 2
+    ctx.lineJoin = 'round'
+  }
+
+  lines.forEach((line, idx) => {
+    const y = startY + idx * lh
+    if (!isRtl && Math.abs(layer.letterSpacing) > 0.25) {
+      const chars = [...line]
+      const totalLineW = ctx.measureText(line).width + layer.letterSpacing * Math.max(0, chars.length - 1)
+      let cx = layer.align === 'center' ? w / 2 - totalLineW / 2 : layer.align === 'right' ? w - padX - totalLineW : padX
+      ctx.textAlign = 'left'
+      for (const ch of chars) {
+        if (layer.strokeWidth && layer.strokeWidth > 0) ctx.strokeText(ch, cx, y)
+        ctx.fillText(ch, cx, y)
+        cx += ctx.measureText(ch).width + layer.letterSpacing
+      }
+      ctx.textAlign = layer.align
+    } else {
+      if (layer.strokeWidth && layer.strokeWidth > 0) ctx.strokeText(line, anchorX, y)
+      ctx.fillText(line, anchorX, y)
+    }
+    if (layer.underline) {
+      const mw = ctx.measureText(line).width
+      const ux = layer.align === 'center' ? w / 2 - mw / 2 : layer.align === 'right' ? w - padX - mw : padX
+      const uy = y + layer.fontSize * 0.44
+      ctx.fillRect(ux, uy, mw, Math.max(1.5, layer.fontSize * 0.06))
+    }
+  })
+
+  return canvas
+}
+
+function TextNode({ layer, common, fontTick, onEdit }: { layer: TextLayer; common: CommonProps; fontTick: number; onEdit: () => void }) {
   const img = useImage(layer.raster)
   const recolor = layer.originalFill && layer.fill.toLowerCase() !== layer.originalFill.toLowerCase()
   const out = useMemo(
     () => (img ? (recolor ? processImage(img, { tint: layer.fill, preserveShading: false, hue: 0, saturation: 0, brightness: 0 }) : img) : undefined),
     [img, recolor, layer.fill],
   )
-  if (layer.raster)
+
+  const dir = effectiveDir(layer)
+  const needsCanvas = !layer.raster && (Math.abs(layer.curve ?? 0) > 1 || layer.fillMode === 'gradient' || dir === 'rtl')
+
+  const canvasImg = useMemo(() => {
+    if (!needsCanvas) return undefined
+    void fontTick
+    return renderAdvancedTextCanvas(layer)
+  }, [needsCanvas, layer, fontTick])
+
+  if (layer.raster) {
     return <KImage {...common} image={out} width={layer.width} height={layer.height} onDblClick={onEdit} onDblTap={onEdit} />
+  }
+  if (needsCanvas && canvasImg) {
+    return <KImage {...common} image={canvasImg} width={layer.width} height={layer.height} onDblClick={onEdit} onDblTap={onEdit} />
+  }
   return (
     <KText
       {...common}
@@ -365,7 +524,7 @@ function TextNode({ layer, common, onEdit }: { layer: TextLayer; common: CommonP
       strokeWidth={layer.strokeWidth ?? 0}
       fillAfterStrokeEnabled
       align={layer.align}
-      letterSpacing={layer.letterSpacing}
+      letterSpacing={dir === 'rtl' ? 0 : layer.letterSpacing}
       lineHeight={layer.lineHeight}
       wrap="none"
       onDblClick={onEdit}
@@ -375,20 +534,35 @@ function TextNode({ layer, common, onEdit }: { layer: TextLayer; common: CommonP
 }
 
 function ShapeNode({ layer, common }: { layer: ShapeLayer; common: CommonProps }) {
+  const gradProps = useMemo(() => {
+    if (!layer.gradient) return { fill: layer.fill }
+    const w = layer.width
+    const h = layer.height
+    const a = (layer.gradient.angle * Math.PI) / 180
+    const dx = Math.sin(a)
+    const dy = -Math.cos(a)
+    const len = (Math.abs(w * dx) + Math.abs(h * dy)) / 2
+    return {
+      fillLinearGradientStartPoint: { x: w / 2 - dx * len, y: h / 2 - dy * len },
+      fillLinearGradientEndPoint: { x: w / 2 + dx * len, y: h / 2 + dy * len },
+      fillLinearGradientColorStops: [0, layer.gradient.from, 1, layer.gradient.to],
+    }
+  }, [layer.gradient, layer.fill, layer.width, layer.height])
+
   return (
     <Shape
       {...common}
       width={layer.width}
       height={layer.height}
-      fill={layer.fill}
+      {...gradProps}
       stroke={layer.strokeWidth > 0 ? layer.stroke : undefined}
       strokeWidth={layer.strokeWidth}
       sceneFunc={(ctx, shape) => {
         const w = shape.width()
         const h = shape.height()
         ctx.beginPath()
-        if (layer.shape === 'rect' || layer.shape === 'line') {
-          const r = Math.min(layer.cornerRadius, w / 2, h / 2)
+        if (layer.shape === 'rect' || layer.shape === 'line' || layer.shape === 'pill') {
+          const r = layer.shape === 'pill' ? Math.min(w, h) / 2 : Math.min(layer.cornerRadius, w / 2, h / 2)
           ctx.moveTo(r, 0)
           ctx.arcTo(w, 0, w, h, r)
           ctx.arcTo(w, h, 0, h, r)
@@ -400,6 +574,54 @@ function ShapeNode({ layer, common }: { layer: ShapeLayer; common: CommonProps }
           ctx.moveTo(w / 2, 0)
           ctx.lineTo(w, h)
           ctx.lineTo(0, h)
+        } else if (layer.shape === 'diamond') {
+          ctx.moveTo(w / 2, 0)
+          ctx.lineTo(w, h / 2)
+          ctx.lineTo(w / 2, h)
+          ctx.lineTo(0, h / 2)
+        } else if (layer.shape === 'polygon') {
+          for (let i = 0; i < 6; i++) {
+            const a = -Math.PI / 2 + (i * Math.PI) / 3
+            const px = w / 2 + Math.cos(a) * (w / 2)
+            const py = h / 2 + Math.sin(a) * (h / 2)
+            if (i === 0) ctx.moveTo(px, py)
+            else ctx.lineTo(px, py)
+          }
+        } else if (layer.shape === 'heart') {
+          ctx.moveTo(w / 2, h * 0.88)
+          ctx.bezierCurveTo(w * 0.08, h * 0.62, 0, h * 0.25, w * 0.26, h * 0.12)
+          ctx.bezierCurveTo(w * 0.42, h * 0.05, w * 0.5, h * 0.2, w / 2, h * 0.28)
+          ctx.bezierCurveTo(w * 0.5, h * 0.2, w * 0.58, h * 0.05, w * 0.74, h * 0.12)
+          ctx.bezierCurveTo(w, h * 0.25, w * 0.92, h * 0.62, w / 2, h * 0.88)
+        } else if (layer.shape === 'arrow') {
+          ctx.moveTo(0, h * 0.28)
+          ctx.lineTo(w * 0.58, h * 0.28)
+          ctx.lineTo(w * 0.58, 0)
+          ctx.lineTo(w, h * 0.5)
+          ctx.lineTo(w * 0.58, h)
+          ctx.lineTo(w * 0.58, h * 0.72)
+          ctx.lineTo(0, h * 0.72)
+        } else if (layer.shape === 'bubble') {
+          const r = Math.min(20, w * 0.14, h * 0.14)
+          const bh = h * 0.78
+          ctx.moveTo(r, 0)
+          ctx.arcTo(w, 0, w, bh, r)
+          ctx.arcTo(w, bh, 0, bh, r)
+          ctx.lineTo(w * 0.42, bh)
+          ctx.lineTo(w * 0.22, h)
+          ctx.lineTo(w * 0.25, bh)
+          ctx.arcTo(0, bh, 0, 0, r)
+          ctx.arcTo(0, 0, w, 0, r)
+        } else if (layer.shape === 'badge') {
+          const pts = 24
+          for (let i = 0; i < pts; i++) {
+            const rad = i % 2 === 0 ? 0.5 : 0.42
+            const a = (i * Math.PI * 2) / pts
+            const px = w / 2 + Math.cos(a) * w * rad
+            const py = h / 2 + Math.sin(a) * h * rad
+            if (i === 0) ctx.moveTo(px, py)
+            else ctx.lineTo(px, py)
+          }
         } else {
           for (let i = 0; i < 10; i++) {
             const r = i % 2 === 0 ? 0.5 : 0.21

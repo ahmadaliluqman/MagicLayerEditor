@@ -1,5 +1,6 @@
 import { Ban, Blend, ImagePlus, Paintbrush, Sparkles, Undo2 } from 'lucide-react'
 import { useRef } from 'react'
+import { DESIGN_ELEMENTS } from '../lib/elements'
 import type { Background } from '../lib/types'
 import { readFileAsDataURL } from './imaging'
 import { ColorField, Section, Slider } from './ui'
@@ -11,6 +12,8 @@ type Props = {
   onChange: (fn: (b: Background) => Background, key?: string) => void
   notify: (m: string) => void
 }
+
+const GRADIENT_PRESETS = DESIGN_ELEMENTS.filter((e) => e.kind === 'gradient' && e.gradient)
 
 export default function BackgroundPanel({ bg, palette, hasSource, onChange, notify }: Props) {
   const fileRef = useRef<HTMLInputElement>(null)
@@ -28,8 +31,8 @@ export default function BackgroundPanel({ bg, palette, hasSource, onChange, noti
   ]
   return (
     <div>
-      <div className="px-4 pb-1 pt-4">
-        <h2 className="text-[13px] font-semibold text-zinc-900">Background</h2>
+      <div className="border-b border-zinc-100 px-4 pb-3 pt-4">
+        <h2 className="text-[13px] font-semibold text-zinc-900">Backdrop</h2>
         <p className="mt-0.5 text-[12px] text-zinc-500">Swap the backdrop without touching your layers.</p>
       </div>
       <Section title="Style">
@@ -86,10 +89,9 @@ export default function BackgroundPanel({ bg, palette, hasSource, onChange, noti
         />
       </Section>
       {bg.mode === 'clean' && (
-        <Section title="About">
+        <Section title="Background reconstruction">
           <p className="text-[12px] leading-relaxed text-zinc-500">
-            Pixels hidden behind every detected layer were rebuilt with multi-scale pyramid inpainting, so you can move or delete
-            anything without leaving holes.
+            Pixels hidden behind every detected object and text block were rebuilt with multi-scale pyramid inpainting so you can move or delete anything cleanly.
           </p>
         </Section>
       )}
@@ -100,6 +102,18 @@ export default function BackgroundPanel({ bg, palette, hasSource, onChange, noti
       )}
       {bg.mode === 'gradient' && (
         <Section title="Gradient">
+          <div className="grid grid-cols-6 gap-1.5">
+            {GRADIENT_PRESETS.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                title={g.name}
+                onClick={() => onChange((b) => ({ ...b, mode: 'gradient', gradient: g.gradient! }))}
+                className="h-7 rounded-md border border-black/10 transition-transform hover:scale-105"
+                style={{ background: `linear-gradient(${g.gradient!.angle}deg, ${g.gradient!.from}, ${g.gradient!.to})` }}
+              />
+            ))}
+          </div>
           <ColorField label="From" value={bg.gradient.from} palette={palette} onChange={(v) => onChange((b) => ({ ...b, gradient: { ...b.gradient, from: v } }), 'g-from')} />
           <ColorField label="To" value={bg.gradient.to} palette={palette} onChange={(v) => onChange((b) => ({ ...b, gradient: { ...b.gradient, to: v } }), 'g-to')} />
           <Slider label="Angle" value={bg.gradient.angle} min={0} max={360} onChange={(v) => onChange((b) => ({ ...b, gradient: { ...b.gradient, angle: v } }), 'g-angle')} format={(v) => `${Math.round(v)}°`} />

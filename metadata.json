@@ -1,0 +1,8 @@
+{
+  "name": "Strata – Magic Layer Design Studio",
+  "description": "Turn posters, flyers, and photos into editable layered designs with AI intelligence, multilingual & Urdu RTL typography, vector elements, and pro editing tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

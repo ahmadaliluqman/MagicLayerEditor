@@ -3,7 +3,7 @@ import { colorDist, luminance, median, smoothstep, type RGB } from './color'
 /**
  * Client-side computer-vision primitives used by the Magic Layers engine:
  * k-means color quantization, connected-component analysis, push-pull
- * pyramid inpainting, two-color alpha matting and color unmixing.
+ * pyramid inpainting, smart background removal, and progressive upscaling.
  */
 
 export type Raster = { data: Uint8ClampedArray; w: number; h: number }
@@ -50,7 +50,6 @@ export function drawableToRaster(src: CanvasImageSource, w: number, h: number): 
 
 export function dilate(mask: Uint8Array, w: number, h: number, r: number): Uint8Array {
   if (r <= 0) return mask
-  // separable max filter (square structuring element)
   const tmp = new Uint8Array(w * h)
   for (let y = 0; y < h; y++) {
     const row = y * w
@@ -58,7 +57,11 @@ export function dilate(mask: Uint8Array, w: number, h: number, r: number): Uint8
       let v = 0
       const x0 = Math.max(0, x - r)
       const x1 = Math.min(w - 1, x + r)
-      for (let k = x0; k <= x1; k++) if (mask[row + k]) { v = 1; break }
+      for (let k = x0; k <= x1; k++)
+        if (mask[row + k]) {
+          v = 1
+          break
+        }
       tmp[row + x] = v
     }
   }
@@ -68,7 +71,11 @@ export function dilate(mask: Uint8Array, w: number, h: number, r: number): Uint8
       let v = 0
       const y0 = Math.max(0, y - r)
       const y1 = Math.min(h - 1, y + r)
-      for (let k = y0; k <= y1; k++) if (tmp[k * w + x]) { v = 1; break }
+      for (let k = y0; k <= y1; k++)
+        if (tmp[k * w + x]) {
+          v = 1
+          break
+        }
       out[y * w + x] = v
     }
   }
@@ -86,7 +93,13 @@ export function erode(mask: Uint8Array, w: number, h: number, r: number): Uint8A
 export type CompStats = { area: number; minx: number; miny: number; maxx: number; maxy: number; edges: number }
 
 /** Flood-fill connected component labelling. `same(i, j)` decides connectivity. */
-export function components(w: number, h: number, active: (i: number) => boolean, same: (i: number, j: number) => boolean, conn8: boolean) {
+export function components(
+  w: number,
+  h: number,
+  active: (i: number) => boolean,
+  same: (i: number, j: number) => boolean,
+  conn8: boolean,
+) {
   const ids = new Int32Array(w * h).fill(-1)
   const stats: CompStats[] = []
   const stack = new Int32Array(w * h)
@@ -119,7 +132,6 @@ export function components(w: number, h: number, active: (i: number) => boolean,
         stack[sp++] = j
       }
     }
-    // edge flags: 1 top, 2 bottom, 4 left, 8 right
     if (s.miny === 0) s.edges |= 1
     if (s.maxy === h - 1) s.edges |= 2
     if (s.minx === 0) s.edges |= 4
@@ -137,7 +149,6 @@ export function kmeans(data: Uint8ClampedArray, n: number, K: number) {
   const sampleCount = Math.min(n, 6000)
   const samples: number[] = []
   for (let i = 0; i < sampleCount; i++) samples.push(Math.floor((i / sampleCount) * n))
-  // k-means++ seeding (deterministic pseudo random)
   let seed = 1337
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
   const centers: RGB[] = []
@@ -158,7 +169,10 @@ export function kmeans(data: Uint8ClampedArray, n: number, K: number) {
     let pick = 0
     for (let s = 0; s < samples.length; s++) {
       t -= dmin[s]
-      if (t <= 0) { pick = s; break }
+      if (t <= 0) {
+        pick = s
+        break
+      }
     }
     const p = samples[pick] * 4
     centers.push([data[p], data[p + 1], data[p + 2]])
@@ -169,7 +183,10 @@ export function kmeans(data: Uint8ClampedArray, n: number, K: number) {
     let bd = Infinity
     for (let c = 0; c < k; c++) {
       const d = colorDist(r, g, b, centers[c][0], centers[c][1], centers[c][2])
-      if (d < bd) { bd = d; best = c }
+      if (d < bd) {
+        bd = d
+        best = c
+      }
     }
     return best
   }
@@ -183,9 +200,9 @@ export function kmeans(data: Uint8ClampedArray, n: number, K: number) {
       acc[c][2] += data[p + 2]
       acc[c][3]++
     }
-    for (let c = 0; c < k; c++) if (acc[c][3]) centers[c] = [acc[c][0] / acc[c][3], acc[c][1] / acc[c][3], acc[c][2] / acc[c][3]]
+    for (let c = 0; c < k; c++)
+      if (acc[c][3]) centers[c] = [acc[c][0] / acc[c][3], acc[c][1] / acc[c][3], acc[c][2] / acc[c][3]]
   }
-  // merge near-identical clusters
   const remap = centers.map((_, i) => i)
   for (let a = 0; a < k; a++)
     for (let b = a + 1; b < k; b++)
@@ -208,7 +225,10 @@ export function modeFilter(labels: Uint8Array, w: number, h: number) {
           const nx = Math.min(w - 1, Math.max(0, x + dx))
           const ny = Math.min(h - 1, Math.max(0, y + dy))
           const l = labels[ny * w + nx]
-          if (++counts[l] > bc) { bc = counts[l]; best = l }
+          if (++counts[l] > bc) {
+            bc = counts[l]
+            best = l
+          }
         }
       out[y * w + x] = counts[labels[y * w + x]] >= 3 ? labels[y * w + x] : best
     }
@@ -217,14 +237,9 @@ export function modeFilter(labels: Uint8Array, w: number, h: number) {
 
 /* ------------------------------------------------ push-pull inpainting */
 
-/**
- * Gortler-style push-pull pyramid interpolation. Fills every pixel with
- * weight 0 from known pixels at progressively coarser scales.
- */
 export function pushPull(color: Float32Array, weight: Float32Array, w: number, h: number): Float32Array {
   type Level = { c: Float32Array; wt: Float32Array; w: number; h: number }
   const levels: Level[] = [{ c: new Float32Array(color), wt: new Float32Array(weight), w, h }]
-  // normalize level 0 to premultiplied form
   const l0 = levels[0]
   for (let i = 0; i < w * h; i++) for (let ch = 0; ch < 3; ch++) l0.c[i * 3 + ch] *= l0.wt[i]
   while (levels[levels.length - 1].w > 1 || levels[levels.length - 1].h > 1) {
@@ -262,8 +277,13 @@ export function pushPull(color: Float32Array, weight: Float32Array, w: number, h
     levels.push({ c, wt, w: nw, h: nh })
   }
   const top = levels[levels.length - 1]
-  if (top.wt[0] === 0) { top.c.fill(128); top.wt.fill(1) }
-  else { for (let ch = 0; ch < 3; ch++) top.c[ch] /= top.wt[0]; top.wt[0] = 1 }
+  if (top.wt[0] === 0) {
+    top.c.fill(128)
+    top.wt.fill(1)
+  } else {
+    for (let ch = 0; ch < 3; ch++) top.c[ch] /= top.wt[0]
+    top.wt[0] = 1
+  }
   for (let li = levels.length - 2; li >= 0; li--) {
     const f = levels[li]
     const co = levels[li + 1]
@@ -271,7 +291,6 @@ export function pushPull(color: Float32Array, weight: Float32Array, w: number, h
       for (let x = 0; x < f.w; x++) {
         const i = y * f.w + x
         const wv = f.wt[i]
-        // bilinear sample of the (fully filled, normalized) coarse level
         const cx = Math.min(co.w - 1, Math.max(0, (x + 0.5) / 2 - 0.5))
         const cy = Math.min(co.h - 1, Math.max(0, (y + 0.5) / 2 - 0.5))
         const x0 = Math.floor(cx)
@@ -297,7 +316,7 @@ export function pushPull(color: Float32Array, weight: Float32Array, w: number, h
 /**
  * Reconstructs hidden background pixels: push-pull structure fill, Laplacian
  * relaxation to remove pyramid blockiness and film-grain synthesis matched
- * to the image's own noise level so patches do not look smeared.
+ * to the image's own noise level.
  */
 export function inpaint(r: Raster, hole: Uint8Array): Raster {
   const { w, h, data } = r
@@ -315,8 +334,7 @@ export function inpaint(r: Raster, hole: Uint8Array): Raster {
   for (let i = 0; i < n; i++) if (hole[i]) holeCount++
   const holeIdx = new Int32Array(holeCount)
   for (let i = 0, k = 0; i < n; i++) if (hole[i]) holeIdx[k++] = i
-  // Jacobi relaxation (harmonic fill) seeded with the pyramid result
-  for (let it = 0; it < 30; it++) {
+  for (let it = 0; it < 36; it++) {
     for (const i of holeIdx) {
       const x = i % w
       const y = (i / w) | 0
@@ -328,7 +346,6 @@ export function inpaint(r: Raster, hole: Uint8Array): Raster {
         filled[i * 3 + ch] = (filled[a * 3 + ch] + filled[b * 3 + ch] + filled[c * 3 + ch] + filled[d * 3 + ch]) / 4
     }
   }
-  // estimate sensor/print noise from known pixels
   const diffs: number[] = []
   const step = Math.max(1, Math.floor(n / 5000))
   for (let i = w + 1; i < n - w - 1; i += step) {
@@ -353,24 +370,125 @@ export function inpaint(r: Raster, hole: Uint8Array): Raster {
 
 /* ---------------------------------------------------- smart cutout */
 
-/** Removes a flat backdrop from an uploaded logo/image by flood-filling from the borders. */
-export function removeFlatBackground(src: CanvasImageSource, w: number, h: number, tolerance = 28): HTMLCanvasElement {
+/**
+ * Removes backdrop from a graphic, logo, or photo subject using border-seeded
+ * color-field estimation + connected flood fill + soft alpha feathering.
+ * Optionally protects an AI-identified subject box center.
+ */
+export function removeFlatBackground(
+  src: CanvasImageSource,
+  w: number,
+  h: number,
+  tolerance = 32,
+  subjectBox?: Box,
+): HTMLCanvasElement {
   const r = drawableToRaster(src, w, h)
   const { data } = r
-  const corners = [0, r.w - 1, (r.h - 1) * r.w, r.h * r.w - 1].map((i) => [data[i * 4], data[i * 4 + 1], data[i * 4 + 2]])
-  const ref = [0, 1, 2].map((c) => median(corners.map((k) => k[c])))
+  const W = r.w
+  const H = r.h
+
+  // Sample border ring colors to handle gradients as well as flat colors
+  const ringPts: { x: number; y: number; rgb: RGB }[] = []
+  const stepX = Math.max(1, Math.floor(W / 24))
+  const stepY = Math.max(1, Math.floor(H / 24))
+  for (let x = 0; x < W; x += stepX) {
+    const p1 = x * 4
+    const p2 = ((H - 1) * W + x) * 4
+    ringPts.push({ x, y: 0, rgb: [data[p1], data[p1 + 1], data[p1 + 2]] })
+    ringPts.push({ x, y: H - 1, rgb: [data[p2], data[p2 + 1], data[p2 + 2]] })
+  }
+  for (let y = 0; y < H; y += stepY) {
+    const p1 = y * W * 4
+    const p2 = (y * W + W - 1) * 4
+    ringPts.push({ x: 0, y, rgb: [data[p1], data[p1 + 1], data[p1 + 2]] })
+    ringPts.push({ x: W - 1, y, rgb: [data[p2], data[p2 + 1], data[p2 + 2]] })
+  }
+
+  const ref: RGB = [0, 1, 2].map((c) => median(ringPts.map((pt) => pt.rgb[c]))) as RGB
+  const isProtected = (i: number) => {
+    if (!subjectBox) return false
+    const x = i % W
+    const y = (i / W) | 0
+    const padX = subjectBox.w * 0.2
+    const padY = subjectBox.h * 0.2
+    return (
+      x > subjectBox.x + padX &&
+      x < subjectBox.x + subjectBox.w - padX &&
+      y > subjectBox.y + padY &&
+      y < subjectBox.y + subjectBox.h - padY
+    )
+  }
+
   const reach = components(
-    r.w,
-    r.h,
-    (i) => data[i * 4 + 3] > 0 && colorDist(data[i * 4], data[i * 4 + 1], data[i * 4 + 2], ref[0], ref[1], ref[2]) < tolerance,
-    () => true,
+    W,
+    H,
+    (i) =>
+      data[i * 4 + 3] > 0 &&
+      !isProtected(i) &&
+      colorDist(data[i * 4], data[i * 4 + 1], data[i * 4 + 2], ref[0], ref[1], ref[2]) < tolerance,
+    (i, j) =>
+      colorDist(data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[j * 4], data[j * 4 + 1], data[j * 4 + 2]) < tolerance * 0.65,
     false,
   )
-  for (let i = 0; i < r.w * r.h; i++) {
+  for (let i = 0; i < W * H; i++) {
     const id = reach.ids[i]
     if (id < 0 || !reach.stats[id].edges) continue
     const d = colorDist(data[i * 4], data[i * 4 + 1], data[i * 4 + 2], ref[0], ref[1], ref[2])
-    data[i * 4 + 3] = Math.min(data[i * 4 + 3], smoothstep(tolerance * 0.4, tolerance, d) * 255)
+    data[i * 4 + 3] = Math.min(data[i * 4 + 3], smoothstep(tolerance * 0.38, tolerance, d) * 255)
   }
   return rasterToCanvas(r)
+}
+
+/* ---------------------------------------------------- progressive upscaler */
+
+/**
+ * Multi-step progressive bicubic upscaling + unsharp-mask clarity filter.
+ * Produces crisp 2x or 4x textures locally with zero network failure risk.
+ */
+export function upscaleCanvas(src: CanvasImageSource, srcW: number, srcH: number, factor: 2 | 4 = 2): HTMLCanvasElement {
+  const maxDim = 3600
+  const targetW = Math.min(maxDim, Math.round(srcW * factor))
+  const targetH = Math.min(maxDim, Math.round(srcH * factor))
+
+  let cur = makeCanvas(srcW, srcH)
+  ctx2d(cur).drawImage(src, 0, 0, srcW, srcH)
+
+  while (cur.width < targetW || cur.height < targetH) {
+    const nw = Math.min(targetW, Math.round(cur.width * 1.5))
+    const nh = Math.min(targetH, Math.round(cur.height * 1.5))
+    const next = makeCanvas(nw, nh)
+    const c = ctx2d(next)
+    c.imageSmoothingEnabled = true
+    c.imageSmoothingQuality = 'high'
+    c.drawImage(cur, 0, 0, nw, nh)
+    cur = next
+    if (nw === targetW && nh === targetH) break
+  }
+
+  // Subtle unsharp-mask pass (amount 0.38) to crisp up edges after upscaling
+  const ctx = ctx2d(cur)
+  const w = cur.width
+  const h = cur.height
+  const img = ctx.getImageData(0, 0, w, h)
+  const d = img.data
+  const srcCopy = new Uint8ClampedArray(d)
+  const amount = 0.38
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = (y * w + x) * 4
+      if (srcCopy[i + 3] < 8) continue
+      for (let ch = 0; ch < 3; ch++) {
+        const blur =
+          (srcCopy[i - 4 + ch] +
+            srcCopy[i + 4 + ch] +
+            srcCopy[i - w * 4 + ch] +
+            srcCopy[i + w * 4 + ch]) *
+          0.25
+        const sharp = srcCopy[i + ch] + amount * (srcCopy[i + ch] - blur)
+        d[i + ch] = Math.max(0, Math.min(255, Math.round(sharp)))
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0)
+  return cur
 }

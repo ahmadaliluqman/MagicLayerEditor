@@ -3,16 +3,17 @@ import { colorDist, toHex, type RGB } from './color'
 import { composeExact, holeFromMattes, type Matte } from './compose'
 import { ensureFont, nearestWeight } from './fonts'
 import { matteWord, unionMattes, type WordMatte } from './matting'
-import { segmentObjects, type Segment } from './segment'
-import { DEFAULT_ADJUST, uid, type Doc, type ImageLayer, type Layer, type TextLayer } from './types'
-import { drawableToRaster, inpaint, loadImage, nextFrame, rasterToCanvas, type Box } from './vision'
+import { matteObjectBox, segmentObjects, type Segment } from './segment'
+import { detectDirection } from './text'
+import { DEFAULT_ADJUST, uid, type Doc, type FontPairing, type ImageLayer, type Layer, type TextLayer } from './types'
+import { drawableToRaster, inpaint, loadImage, nextFrame, rasterToCanvas, type Box, type Raster } from './vision'
 
 export const STEPS = [
-  'Preparing image',
-  'Reading text (two-pass OCR)',
-  'Validating and grouping text',
-  'Segmenting graphics, logos and photos',
-  'Reconstructing hidden background',
+  'Preparing high-res canvas',
+  'AI Vision & multilingual text recognition',
+  'Grouping & typography matching',
+  'Cohesive object & photo separation',
+  'Reconstructing overlapping backgrounds',
   'Exact-fit layer compositing',
 ] as const
 
@@ -21,10 +22,48 @@ export type Progress = { step: number; pct: number; note?: string }
 type OcrWord = { text: string; conf: number; box: Box; symbols: Box[] }
 type TextWord = OcrWord & { m: WordMatte }
 
-/** Analysis resolution. Images up to this size are edited and exported pixel-for-pixel. */
+type AiAnalyzeResponse = {
+  background?: { type: string; primaryColor: string; secondaryColor: string; description: string }
+  textBlocks?: {
+    text: string
+    lang: string
+    dir: 'ltr' | 'rtl'
+    box: number[]
+    color: string
+    fontStyle: 'sans' | 'serif' | 'display' | 'condensed' | 'script' | 'urdu' | 'arabic' | 'mono'
+    fontWeight: number
+    align: 'left' | 'center' | 'right'
+    uppercase?: boolean
+    curved?: boolean
+    hasShadow?: boolean
+    hasOutline?: boolean
+  }[]
+  objects?: {
+    name: string
+    kind: 'photo' | 'logo' | 'graphic' | 'icon' | 'shape'
+    box: number[]
+    overlapsBackground: boolean
+    cutoutRecommended: boolean
+  }[]
+  fontPairings?: FontPairing[]
+}
+
 const WORK_MAX = 2400
 const COMPOSE_RADIUS = 3
-const FONT_CANDIDATES = ['Inter', 'Montserrat', 'Poppins', 'Oswald', 'Space Grotesk', 'Playfair Display', 'Roboto Slab', 'Bebas Neue']
+const FONT_CANDIDATES = [
+  'Plus Jakarta Sans',
+  'Montserrat',
+  'Poppins',
+  'Oswald',
+  'Outfit',
+  'Playfair Display',
+  'Roboto Slab',
+  'Bebas Neue',
+  'Noto Nastaliq Urdu',
+  'Gulzar',
+  'Cairo',
+  'Amiri',
+]
 
 function withTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -50,7 +89,66 @@ const overlaps = (a: Box, b: Box) => {
   return (ix * iy) / Math.min(a.w * a.h, b.w * b.h) > 0.2
 }
 
-/* ------------------------------------------------------------------ OCR */
+function normBoxToPx(b: number[], W: number, H: number): Box | null {
+  if (!Array.isArray(b) || b.length < 4) return null
+  const [ymin, xmin, ymax, xmax] = b.map((n) => Math.max(0, Math.min(1000, Number(n) || 0)))
+  const x = Math.round((xmin / 1000) * W)
+  const y = Math.round((ymin / 1000) * H)
+  const w = Math.max(4, Math.round(((xmax - xmin) / 1000) * W))
+  const h = Math.max(4, Math.round(((ymax - ymin) / 1000) * H))
+  if (x >= W || y >= H || w <= 2 || h <= 2) return null
+  return { x, y, w: Math.min(W - x, w), h: Math.min(H - y, h) }
+}
+
+function mapAiFont(style: string | undefined, text: string, dir: 'ltr' | 'rtl'): string {
+  if (dir === 'rtl' || detectDirection(text) === 'rtl') {
+    if (style === 'arabic') return 'Cairo'
+    return style === 'urdu' ? 'Noto Nastaliq Urdu' : 'Gulzar'
+  }
+  switch (style) {
+    case 'serif':
+      return 'Playfair Display'
+    case 'display':
+      return 'Bebas Neue'
+    case 'condensed':
+      return 'Oswald'
+    case 'script':
+      return 'Pacifico'
+    case 'mono':
+      return 'JetBrains Mono'
+    default:
+      return 'Plus Jakarta Sans'
+  }
+}
+
+/* ------------------------------------------------------------------ AI Vision */
+
+async function runAiAnalyze(workCanvas: HTMLCanvasElement, W: number, H: number, hint?: string): Promise<AiAnalyzeResponse | null> {
+  const maxAi = 1280
+  const s = Math.min(1, maxAi / Math.max(W, H))
+  const tmp = document.createElement('canvas')
+  tmp.width = Math.max(1, Math.round(W * s))
+  tmp.height = Math.max(1, Math.round(H * s))
+  const ctx = tmp.getContext('2d')!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(workCanvas, 0, 0, tmp.width, tmp.height)
+  const dataUrl = tmp.toDataURL('image/jpeg', 0.88)
+
+  const res = await fetch('/api/ai/analyze', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image: dataUrl, width: W, height: H, hint }),
+  })
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}))
+    const err = new Error(errBody.error || `AI service returned ${res.status}`)
+    ;(err as Error & { code?: string }).code = errBody.code
+    throw err
+  }
+  return (await res.json()) as AiAnalyzeResponse
+}
+
+/* ------------------------------------------------------------------ Fallback OCR */
 
 async function runOcr(canvas: HTMLCanvasElement, onPct: (p: number) => void): Promise<OcrWord[]> {
   const side = Math.max(canvas.width, canvas.height)
@@ -103,7 +201,6 @@ async function runOcr(canvas: HTMLCanvasElement, onPct: (p: number) => void): Pr
   try {
     const r1 = await withTimeout(worker.recognize(up, {}, { blocks: true }), 120000, 'OCR timed out')
     const words = collect(r1.data, 50)
-    // second pass in sparse-text mode recovers scattered poster text missed by page layout analysis
     pass = 1
     try {
       await worker.setParameters({ tessedit_pageseg_mode: '11' } as never)
@@ -144,12 +241,12 @@ function groupLines(words: TextWord[]): Line[] {
     let bestGap = Infinity
     for (const L of lines) {
       const h = Math.max(w.box.h, L.h)
-      if (h / Math.min(w.box.h, L.h) > 1.45) continue
+      if (h / Math.min(w.box.h, L.h) > 1.5) continue
       const ov = Math.min(w.box.y + w.box.h, L.box.y + L.box.h) - Math.max(w.box.y, L.box.y)
-      if (ov / Math.min(w.box.h, L.h) < 0.5) continue
+      if (ov / Math.min(w.box.h, L.h) < 0.45) continue
       const gap = w.box.x > L.box.x + L.box.w ? w.box.x - (L.box.x + L.box.w) : L.box.x > w.box.x + w.box.w ? L.box.x - (w.box.x + w.box.w) : 0
-      if (gap > 2.2 * h) continue
-      if (colorDist(...w.m.ink, ...L.ink) > 50) continue
+      if (gap > 2.6 * h) continue
+      if (colorDist(...w.m.ink, ...L.ink) > 55) continue
       if (gap < bestGap) {
         bestGap = gap
         best = L
@@ -173,15 +270,15 @@ function groupBlocks(lines: Line[]): Line[][] {
     const target = blocks.find((B) => {
       const P = B[B.length - 1]
       const h = Math.max(L.h, P.h)
-      if (h / Math.min(L.h, P.h) > 1.35) return false
-      if (colorDist(...L.ink, ...P.ink) > 50) return false
+      if (h / Math.min(L.h, P.h) > 1.4) return false
+      if (colorDist(...L.ink, ...P.ink) > 55) return false
       const gap = L.box.y - (P.box.y + P.box.h)
-      if (gap < -0.25 * h || gap > 0.9 * h) return false
+      if (gap < -0.25 * h || gap > 1.05 * h) return false
       const left = Math.abs(L.box.x - P.box.x)
       const center = Math.abs(L.box.x + L.box.w / 2 - (P.box.x + P.box.w / 2))
       const right = Math.abs(L.box.x + L.box.w - (P.box.x + P.box.w))
       const ov = Math.min(L.box.x + L.box.w, P.box.x + P.box.w) - Math.max(L.box.x, P.box.x)
-      return Math.min(left, center, right) < h || ov > 0.5 * Math.min(L.box.w, P.box.w)
+      return Math.min(left, center, right) < h * 1.25 || ov > 0.45 * Math.min(L.box.w, P.box.w)
     })
     if (target) target.push(L)
     else blocks.push([L])
@@ -193,7 +290,7 @@ function groupBlocks(lines: Line[]): Line[][] {
 
 let mctx: CanvasRenderingContext2D | null = null
 
-function fitFont(text: string, inkW: number, inkH: number, strokeMean: number) {
+function fitFont(text: string, inkW: number, inkH: number, strokeMean: number, preferredFamily?: string) {
   const ctx = (mctx ??= document.createElement('canvas').getContext('2d')!)
   const caps = text === text.toUpperCase() && /\p{Lu}/u.test(text)
   const measure = (family: string, weight: number) => {
@@ -205,8 +302,9 @@ function fitFont(text: string, inkW: number, inkH: number, strokeMean: number) {
     const r = strokeMean / Math.max(1, size)
     return r < 0.095 ? 400 : r < 0.115 ? 500 : r < 0.135 ? 600 : r < 0.16 ? 700 : 800
   }
-  let best = { family: 'Inter', weight: 400, size: inkH, score: Infinity, inkW100: 0 }
-  for (const family of FONT_CANDIDATES) {
+  const candidates = preferredFamily ? [preferredFamily, ...FONT_CANDIDATES.filter((f) => f !== preferredFamily)] : FONT_CANDIDATES
+  let best = { family: preferredFamily || 'Plus Jakarta Sans', weight: 400, size: inkH, score: Infinity, inkW100: 0 }
+  for (const family of candidates) {
     if (family === 'Bebas Neue' && !caps) continue
     const probe = measure(family, 400)
     if (!probe.h || !probe.w) continue
@@ -215,15 +313,14 @@ function fitFont(text: string, inkW: number, inkH: number, strokeMean: number) {
     if (!m.h || !m.w) continue
     const sizeH = (inkH / m.h) * 100
     const sizeW = (inkW / m.w) * 100
-    const score = Math.abs(Math.log(sizeW / sizeH)) + (family === 'Inter' ? 0 : 0.035)
+    const bias = family === preferredFamily ? -0.06 : family === 'Plus Jakarta Sans' ? 0 : 0.035
+    const score = Math.abs(Math.log(sizeW / sizeH)) + bias
     if (score < best.score) best = { family, weight, size: sizeH, score, inkW100: m.w }
   }
   const chars = Math.max(1, [...text].length - 1)
-  const letterSpacing = Math.max(-best.size * 0.06, Math.min(best.size * 0.5, (inkW - (best.inkW100 * best.size) / 100) / chars))
+  const letterSpacing = Math.max(-best.size * 0.05, Math.min(best.size * 0.4, (inkW - (best.inkW100 * best.size) / 100) / chars))
   return { family: best.family, weight: best.weight as TextLayer['fontWeight'], size: best.size, letterSpacing }
 }
-
-/* ---------------------------------------------------------- pipeline */
 
 function classify(seg: Segment, W: number, H: number) {
   const cx = (seg.box.x + seg.box.w / 2) / W
@@ -245,7 +342,14 @@ function classify(seg: Segment, W: number, H: number) {
   return { kind: 'graphic' as const, label: seg.colorStd > 22 ? 'Illustration' : 'Graphic' }
 }
 
-export async function analyzeImage(src: string, name: string, onProgress: (p: Progress) => void): Promise<Doc> {
+/* ---------------------------------------------------------- main pipeline */
+
+export async function analyzeImage(
+  src: string,
+  name: string,
+  onProgress: (p: Progress) => void,
+  opts?: { hint?: string; preferLocal?: boolean },
+): Promise<Doc> {
   let note: string | undefined
   const report = (step: number, pct = 0) => onProgress({ step, pct, note })
   report(0)
@@ -260,17 +364,38 @@ export async function analyzeImage(src: string, name: string, onProgress: (p: Pr
   const workCanvas = rasterToCanvas(work)
   await nextFrame()
 
-  report(1)
+  report(1, 0.1)
+  let aiResult: AiAnalyzeResponse | null = null
+  if (!opts?.preferLocal) {
+    try {
+      aiResult = await runAiAnalyze(workCanvas, W, H, opts?.hint)
+      report(1, 1)
+    } catch (e) {
+      console.warn('AI analyze unavailable, using local CV fallback:', e)
+      const msg = e instanceof Error ? e.message : ''
+      note = msg.includes('not configured')
+        ? 'AI key is not set yet, so Strata ran in offline local mode. Add GEMINI_API_KEY in Settings > Secrets for Urdu/multilingual & AI object intelligence.'
+        : 'AI vision was temporarily unreachable, so Strata ran in local mode. You can re-run AI Scan inside the studio anytime.'
+    }
+  }
+
+  await fontsReady
+
+  if (aiResult && ((aiResult.textBlocks?.length ?? 0) > 0 || (aiResult.objects?.length ?? 0) > 0)) {
+    return buildDocFromAi(work, workCanvas, W, H, k, name, aiResult, report, note)
+  }
+
+  // Fallback local CV pipeline
+  report(1, 0.2)
   let words: OcrWord[] = []
   try {
     words = await runOcr(workCanvas, (p) => report(1, p))
   } catch (e) {
     console.warn('OCR unavailable', e)
-    note = 'The text engine could not be loaded, so text stays part of the graphics. Everything else was separated.'
+    note = note ?? 'The local text engine could not be loaded, so text stays inside graphics.'
   }
 
   report(2)
-  await fontsReady
   await nextFrame()
   const textWords: TextWord[] = []
   for (const [i, w] of words.entries()) {
@@ -280,7 +405,6 @@ export async function analyzeImage(src: string, name: string, onProgress: (p: Pr
       await nextFrame()
     }
     if (!m || m.contrast < 20 || m.inkRatio < 0.05 || m.inkRatio > 0.85) continue
-    // graphics misread as letters: inconsistent strokes or too many off-color pixels
     if (m.foreign > 0.35) continue
     if (m.strokeCV > 0.9 && w.conf < 85) continue
     textWords.push({ ...w, m })
@@ -327,7 +451,7 @@ export async function analyzeImage(src: string, name: string, onProgress: (p: Pr
     if (!c) return
     const { kind, label } = classify(seg, W, H)
     counts[label] = (counts[label] ?? 0) + 1
-    const layer: ImageLayer = {
+    layers.push({
       id: uid(),
       type: 'image',
       kind,
@@ -345,8 +469,7 @@ export async function analyzeImage(src: string, name: string, onProgress: (p: Pr
       src: c.canvas.toDataURL('image/png'),
       flipX: false,
       adjust: { ...DEFAULT_ADJUST },
-    }
-    layers.push(layer)
+    })
   })
   textMattes.forEach((tm, j) => {
     const c = composed[segments.length + j]
@@ -394,6 +517,7 @@ export async function analyzeImage(src: string, name: string, onProgress: (p: Pr
       fill: toHex(tm.ink),
       originalFill: toHex(tm.ink),
       align,
+      dir: detectDirection(text),
       letterSpacing: Math.round(font.letterSpacing * 10) / 10,
       lineHeight: Math.round(Math.max(0.8, Math.min(2.2, lineHeight)) * 100) / 100,
       raster: c.canvas.toDataURL('image/png'),
@@ -401,11 +525,14 @@ export async function analyzeImage(src: string, name: string, onProgress: (p: Pr
   })
 
   return {
+    id: uid(),
+    updatedAt: Date.now(),
     width: W,
     height: H,
     exportScale: 1 / k,
     name,
     layers,
+    aiInsights: { aiUsed: false },
     background: {
       mode: 'clean',
       color: '#ffffff',
@@ -417,7 +544,226 @@ export async function analyzeImage(src: string, name: string, onProgress: (p: Pr
   }
 }
 
-export function blankDoc(width = 1080, height = 1350): Doc {
+async function buildDocFromAi(
+  work: Raster,
+  workCanvas: HTMLCanvasElement,
+  W: number,
+  H: number,
+  k: number,
+  name: string,
+  ai: AiAnalyzeResponse,
+  report: (step: number, pct?: number) => void,
+  note?: string,
+): Promise<Doc> {
+  report(2, 0.2)
+  await nextFrame()
+  const textAlpha = new Float32Array(W * H)
+  type AiTextEntry = {
+    matte: Matte
+    ink: RGB
+    tb: NonNullable<AiAnalyzeResponse['textBlocks']>[number]
+    box: Box
+    strokeMean: number
+  }
+  const textEntries: AiTextEntry[] = []
+
+  const textBlocks = ai.textBlocks ?? []
+  for (const [idx, tb] of textBlocks.entries()) {
+    const box = normBoxToPx(tb.box, W, H)
+    if (!box || !tb.text.trim()) continue
+    const wm = matteWord(work, box, [])
+    const matte: Matte = wm
+      ? { box: wm.box, alpha: wm.alpha }
+      : {
+          box,
+          alpha: new Float32Array(box.w * box.h).fill(0.85),
+        }
+    for (let y = 0; y < matte.box.h; y++)
+      for (let x = 0; x < matte.box.w; x++) {
+        const v = matte.alpha[y * matte.box.w + x]
+        const gi = (y + matte.box.y) * W + x + matte.box.x
+        if (v > textAlpha[gi]) textAlpha[gi] = v
+      }
+    textEntries.push({
+      matte,
+      ink: wm?.ink ?? [24, 24, 27],
+      tb,
+      box,
+      strokeMean: wm?.strokeMean ?? Math.max(2, box.h * 0.08),
+    })
+    report(2, (idx + 1) / Math.max(1, textBlocks.length))
+  }
+
+  report(3, 0.1)
+  await nextFrame()
+  const objectSegments: { seg: Segment; meta: NonNullable<AiAnalyzeResponse['objects']>[number] }[] = []
+  const objects = ai.objects ?? []
+  for (const [idx, obj] of objects.entries()) {
+    const box = normBoxToPx(obj.box, W, H)
+    if (!box) continue
+    const seg = matteObjectBox(work, box, textAlpha, {
+      isPhoto: obj.kind === 'photo',
+      cutoutRecommended: obj.cutoutRecommended,
+    })
+    if (seg) objectSegments.push({ seg, meta: obj })
+    report(3, (idx + 1) / Math.max(1, objects.length))
+  }
+  // Larger objects sit behind smaller ones
+  objectSegments.sort((a, b) => b.seg.box.w * b.seg.box.h - a.seg.box.w * a.seg.box.h)
+
+  report(4, 0.3)
+  await nextFrame()
+  const mattes: Matte[] = [...objectSegments.map((o) => o.seg), ...textEntries.map((t) => t.matte)]
+  const hole = holeFromMattes(W, H, mattes, COMPOSE_RADIUS)
+  const plate = inpaint(work, hole)
+  report(4, 1)
+
+  report(5, 0.3)
+  await nextFrame()
+  const composed = composeExact(work, plate, mattes, COMPOSE_RADIUS)
+  const layers: Layer[] = []
+
+  objectSegments.forEach((o, i) => {
+    const c = composed[i]
+    if (!c) return
+    const layer: ImageLayer = {
+      id: uid(),
+      type: 'image',
+      kind: o.meta.kind,
+      name: o.meta.name || `${o.meta.kind} ${i + 1}`,
+      x: c.box.x,
+      y: c.box.y,
+      width: c.box.w,
+      height: c.box.h,
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      detected: true,
+      originBox: c.box,
+      src: c.canvas.toDataURL('image/png'),
+      flipX: false,
+      adjust: { ...DEFAULT_ADJUST },
+    }
+    layers.push(layer)
+  })
+
+  for (let j = 0; j < textEntries.length; j++) {
+    const entry = textEntries[j]
+    const c = composed[objectSegments.length + j]
+    if (!c) continue
+    const { tb, box, strokeMean, ink } = entry
+    const dir = tb.dir === 'rtl' || detectDirection(tb.text) === 'rtl' ? 'rtl' : 'ltr'
+    const preferred = mapAiFont(tb.fontStyle, tb.text, dir)
+    await ensureFont(preferred, nearestWeight(preferred, tb.fontWeight || 700))
+    const lines = tb.text.split(/\r?\n/)
+    const widestLine = lines.reduce((a, b) => (b.length > a.length ? b : a), lines[0] || '')
+    const approxLineH = box.h / Math.max(1, lines.length * 1.18)
+    const font = fitFont(widestLine, box.w, approxLineH, strokeMean, preferred)
+    const hexColor = /^#[0-9a-f]{6}$/i.test(tb.color) ? tb.color : toHex(ink)
+    layers.push({
+      id: uid(),
+      type: 'text',
+      name: lines[0].slice(0, 28) || 'Text',
+      x: c.box.x,
+      y: c.box.y,
+      width: c.box.w,
+      height: c.box.h,
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      detected: true,
+      originBox: c.box,
+      text: tb.text,
+      fontFamily: font.family,
+      fontSize: Math.round(font.size * 10) / 10,
+      fontWeight: nearestWeight(font.family, tb.fontWeight || font.weight) as TextLayer['fontWeight'],
+      italic: false,
+      underline: false,
+      uppercase: !!tb.uppercase,
+      fill: hexColor,
+      originalFill: toHex(ink),
+      align: tb.align || (dir === 'rtl' ? 'right' : 'left'),
+      dir,
+      lang: tb.lang,
+      curve: tb.curved ? 25 : 0,
+      letterSpacing: dir === 'rtl' ? 0 : Math.round(font.letterSpacing * 10) / 10,
+      lineHeight: dir === 'rtl' ? 1.55 : 1.2,
+      shadow: tb.hasShadow ? { enabled: true, color: '#000000', blur: 14, x: 0, y: 6, opacity: 0.35 } : undefined,
+      stroke: tb.hasOutline ? '#000000' : undefined,
+      strokeWidth: tb.hasOutline ? 2 : 0,
+      raster: c.canvas.toDataURL('image/png'),
+    })
+  }
+
+  return {
+    id: uid(),
+    updatedAt: Date.now(),
+    width: W,
+    height: H,
+    exportScale: 1 / k,
+    name,
+    layers,
+    aiInsights: {
+      aiUsed: true,
+      backgroundDesc: ai.background?.description,
+      fontPairings: ai.fontPairings ?? [],
+    },
+    background: {
+      mode: 'clean',
+      color: ai.background?.primaryColor || '#ffffff',
+      gradient: {
+        from: ai.background?.primaryColor || '#6d28d9',
+        to: ai.background?.secondaryColor || '#db2777',
+        angle: 135,
+      },
+      image: null,
+      cleanSrc: rasterToCanvas(plate).toDataURL('image/png'),
+      originalSrc: workCanvas.toDataURL('image/png'),
+    },
+  }
+}
+
+/** Re-extracts an accurate pixel layer from a user-adjusted box on the original photo. */
+export async function reextractLayerFromOriginal(
+  originalSrc: string,
+  box: Box,
+  kind: ImageLayer['kind'],
+  cutout: boolean,
+): Promise<string> {
+  const img = await loadImage(originalSrc)
+  const r = drawableToRaster(img, img.naturalWidth, img.naturalHeight)
+  const emptyText = new Float32Array(r.w * r.h)
+  const seg = matteObjectBox(r, box, emptyText, { isPhoto: kind === 'photo' && !cutout, cutoutRecommended: cutout })
+  if (!seg) {
+    const c = document.createElement('canvas')
+    c.width = Math.max(1, Math.round(box.w))
+    c.height = Math.max(1, Math.round(box.h))
+    c.getContext('2d')!.drawImage(img, box.x, box.y, box.w, box.h, 0, 0, c.width, c.height)
+    return c.toDataURL('image/png')
+  }
+  const c = document.createElement('canvas')
+  c.width = seg.box.w
+  c.height = seg.box.h
+  const ctx = c.getContext('2d')!
+  const out = ctx.createImageData(seg.box.w, seg.box.h)
+  for (let y = 0; y < seg.box.h; y++) {
+    for (let x = 0; x < seg.box.w; x++) {
+      const si = y * seg.box.w + x
+      const p = ((seg.box.y + y) * r.w + seg.box.x + x) * 4
+      const o = si * 4
+      out.data[o] = r.data[p]
+      out.data[o + 1] = r.data[p + 1]
+      out.data[o + 2] = r.data[p + 2]
+      out.data[o + 3] = Math.round(seg.alpha[si] * 255)
+    }
+  }
+  ctx.putImageData(out, 0, 0)
+  return c.toDataURL('image/png')
+}
+
+export function blankDoc(width = 1080, height = 1350, name = 'Untitled design'): Doc {
   const c = document.createElement('canvas')
   c.width = width
   c.height = height
@@ -426,10 +772,12 @@ export function blankDoc(width = 1080, height = 1350): Doc {
   ctx.fillRect(0, 0, width, height)
   const url = c.toDataURL('image/png')
   return {
+    id: uid(),
+    updatedAt: Date.now(),
     width,
     height,
     exportScale: 1,
-    name: 'Untitled design',
+    name,
     layers: [],
     background: {
       mode: 'color',

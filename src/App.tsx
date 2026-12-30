@@ -1,23 +1,52 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import AnalyzingView from './components/AnalyzingView'
+import InfoPages, { type InfoPageKind } from './components/InfoPages'
 import Landing from './components/Landing'
 import Editor from './editor/Editor'
 import { readFileAsDataURL } from './editor/imaging'
 import { analyzeImage, blankDoc, type Progress } from './lib/analyze'
-import { createSamplePoster } from './lib/sample'
+import { hydrateCustomFonts } from './lib/fonts'
+import { createSamplePoster, createUrduSamplePoster } from './lib/sample'
 import type { Doc } from './lib/types'
 
 type Phase =
   | { name: 'landing' }
+  | { name: 'info'; page: InfoPageKind }
   | { name: 'analyzing'; src: string; progress: Progress }
   | { name: 'editor'; doc: Doc; key: number }
 
 const MAX_BYTES = 25 * 1024 * 1024
 
+function initialPhase(): Phase {
+  const page = new URLSearchParams(window.location.search).get('page')
+  if (page === 'about' || page === 'terms' || page === 'privacy') {
+    return { name: 'info', page }
+  }
+  return { name: 'landing' }
+}
+
 export default function App() {
-  const [phase, setPhase] = useState<Phase>({ name: 'landing' })
+  const [phase, setPhase] = useState<Phase>(initialPhase)
   const [error, setError] = useState<string | null>(null)
   const runId = useRef(0)
+
+  useEffect(() => {
+    hydrateCustomFonts().catch(() => {})
+    const onPop = () => {
+      const page = new URLSearchParams(window.location.search).get('page')
+      if (page === 'about' || page === 'terms' || page === 'privacy') setPhase({ name: 'info', page })
+      else setPhase((cur) => (cur.name === 'info' ? { name: 'landing' } : cur))
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const navigate = (target: 'landing' | InfoPageKind) => {
+    const url = target === 'landing' ? window.location.pathname : `${window.location.pathname}?page=${target}`
+    window.history.pushState({}, '', url)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    setPhase(target === 'landing' ? { name: 'landing' } : { name: 'info', page: target })
+  }
 
   const start = async (src: string, name: string) => {
     const id = ++runId.current
@@ -48,7 +77,7 @@ export default function App() {
     }
   }
 
-  const onTemplate = async (file: File) => {
+  const onTemplateFile = async (file: File) => {
     try {
       const parsed = JSON.parse(await file.text())
       const doc = parsed?.doc as Doc | undefined
@@ -56,11 +85,16 @@ export default function App() {
       setError(null)
       setPhase({ name: 'editor', doc, key: ++runId.current })
     } catch {
-      setError('That file is not a valid Strata template.')
+      setError('That file is not a valid Strata project (.strata.json).')
     }
   }
 
-  if (phase.name === 'analyzing')
+  const openBlank = (w = 1080, h = 1350, name = 'Untitled design') => {
+    setError(null)
+    setPhase({ name: 'editor', doc: blankDoc(w, h, name), key: ++runId.current })
+  }
+
+  if (phase.name === 'analyzing') {
     return (
       <AnalyzingView
         src={phase.src}
@@ -71,14 +105,26 @@ export default function App() {
         }}
       />
     )
-  if (phase.name === 'editor') return <Editor key={phase.key} initial={phase.doc} onExit={() => setPhase({ name: 'landing' })} />
+  }
+
+  if (phase.name === 'editor') {
+    return <Editor key={phase.key} initial={phase.doc} onExit={() => setPhase({ name: 'landing' })} />
+  }
+
+  if (phase.name === 'info') {
+    return <InfoPages page={phase.page} onNavigate={navigate} onStartBlank={() => openBlank()} />
+  }
+
   return (
     <Landing
       error={error}
       onImage={onImage}
-      onTemplate={onTemplate}
+      onTemplateFile={onTemplateFile}
       onSample={async () => start(await createSamplePoster(), 'Summer festival poster')}
-      onBlank={() => setPhase({ name: 'editor', doc: blankDoc(), key: ++runId.current })}
+      onUrduSample={async () => start(await createUrduSamplePoster(), 'Urdu & English Cultural Poster')}
+      onBlank={openBlank}
+      onOpenDoc={(doc) => setPhase({ name: 'editor', doc, key: ++runId.current })}
+      onNavigate={(p) => navigate(p)}
     />
   )
 }
