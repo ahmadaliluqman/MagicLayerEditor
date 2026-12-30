@@ -97,7 +97,7 @@ function formatGeminiError(err, fallbackMsg) {
     return {
       status: 403,
       body: {
-        error: 'Gemini API key was rejected. Check GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables).',
+        error: 'Cloud vision authentication was rejected by the upstream service.',
         code: 'INVALID_API_KEY',
       },
     }
@@ -106,7 +106,7 @@ function formatGeminiError(err, fallbackMsg) {
     return {
       status: 429,
       body: {
-        error: 'Gemini API rate limit or quota reached. Try again shortly or verify quota.',
+        error: 'Cloud vision service rate limit reached. Please try again in a moment.',
         code: 'RATE_LIMITED',
       },
     }
@@ -159,7 +159,7 @@ export async function handleAnalyze(payload) {
     return {
       status: 503,
       body: {
-        error: 'Gemini API key is not configured. Add GEMINI_API_KEY in Settings > Secrets (or Vercel Environment Variables).',
+        error: 'Cloud vision service is not active on this server; running local layer separation.',
         code: 'NO_API_KEY',
       },
     }
@@ -282,7 +282,7 @@ export async function handleAnalyze(payload) {
 export async function handleLayout(payload) {
   const ai = getAiClient()
   if (!ai) {
-    return { status: 503, body: { error: 'Gemini API key is not configured. Check Settings > Secrets.', code: 'NO_API_KEY' } }
+    return { status: 503, body: { error: 'Auto Arrange cloud service is currently unavailable on this server.', code: 'NO_API_KEY' } }
   }
 
   const { width, height, layers } = payload || {}
@@ -352,7 +352,7 @@ export async function handleLayout(payload) {
 export async function handleFonts(payload) {
   const ai = getAiClient()
   if (!ai) {
-    return { status: 503, body: { error: 'Gemini API key is not configured. Check Settings > Secrets.', code: 'NO_API_KEY' } }
+    return { status: 503, body: { error: 'Smart font matching is currently unavailable on this server.', code: 'NO_API_KEY' } }
   }
 
   const { text, sampleText, mood, availableFonts } = payload || {}
@@ -406,7 +406,7 @@ export async function handleFonts(payload) {
 export async function handleSmartCrop(payload) {
   const ai = getAiClient()
   if (!ai) {
-    return { status: 503, body: { error: 'Gemini API key is not configured. Check Settings > Secrets.', code: 'NO_API_KEY' } }
+    return { status: 503, body: { error: 'Focal crop cloud service is currently unavailable on this server.', code: 'NO_API_KEY' } }
   }
 
   const { image, targetRatio } = payload || {}
@@ -454,7 +454,7 @@ export async function handleSmartCrop(payload) {
 export async function handleGenerateElement(payload) {
   const ai = getAiClient()
   if (!ai) {
-    return { status: 503, body: { error: 'Gemini API key is not configured. Check Settings > Secrets.', code: 'NO_API_KEY' } }
+    return { status: 503, body: { error: 'Vector & color-grade service is currently unavailable on this server.', code: 'NO_API_KEY' } }
   }
 
   const { prompt, mode, palette, image } = payload || {}

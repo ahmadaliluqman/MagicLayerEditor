@@ -8,7 +8,6 @@ import {
   Eraser,
   FlipHorizontal2,
   Italic,
-  LayoutGrid,
   Loader2,
   Minus,
   Plus,
@@ -20,11 +19,10 @@ import {
 import { useState } from 'react'
 import { FONTS } from '../lib/fonts'
 import { effectiveDir } from '../lib/text'
-import type { Doc, ImageLayer, Layer, TextLayer } from '../lib/types'
+import type { ImageLayer, Layer, TextLayer } from '../lib/types'
 import { IconBtn } from './ui'
 
 type Props = {
-  doc: Doc
   layer: Layer | null
   selectedCount: number
   onUpdateText: (patch: Partial<TextLayer>, key?: string) => void
@@ -36,12 +34,9 @@ type Props = {
   onSmartCrop: (l: ImageLayer, ratio: string) => Promise<void>
   onReextract: (l: ImageLayer) => Promise<void>
   onRefine: () => void
-  onOpenAiLayout: () => void
-  onOpenResize: () => void
 }
 
 export default function ContextToolbar({
-  doc,
   layer,
   selectedCount,
   onUpdateText,
@@ -53,46 +48,27 @@ export default function ContextToolbar({
   onSmartCrop,
   onReextract,
   onRefine,
-  onOpenAiLayout,
-  onOpenResize,
 }: Props) {
   const [busy, setBusy] = useState<string | null>(null)
 
+  // Auto-hide completely when nothing is selected to maximize canvas breathing room
   if (!layer && selectedCount <= 1) {
-    return (
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-zinc-200 bg-white px-4 text-[12px] text-zinc-600">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onOpenResize}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 font-mono text-[11px] font-medium text-zinc-800 hover:bg-zinc-100"
-          >
-            {Math.round(doc.width)} × {Math.round(doc.height)} px
-          </button>
-          <span className="hidden text-zinc-400 sm:inline">Backdrop: {doc.background.mode}</span>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenAiLayout}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 font-medium text-blue-700 hover:bg-blue-100"
-        >
-          <LayoutGrid className="h-3.5 w-3.5" />
-          Auto Arrange
-        </button>
-      </div>
-    )
+    return null
   }
 
   if (!layer) {
     return (
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-zinc-200 bg-white px-4 text-[12px]">
-        <span className="font-medium text-zinc-700">{selectedCount} layers selected</span>
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-zinc-200 bg-white/95 px-4 text-[12px] backdrop-blur">
+        <div className="flex items-center gap-2">
+          <span className="h-2 w-2 rounded-full bg-indigo-500" />
+          <span className="font-semibold text-zinc-800">{selectedCount} layers selected</span>
+        </div>
         <div className="flex items-center gap-1">
           <IconBtn label="Duplicate" onClick={onDuplicate}>
             <Copy className="h-4 w-4" />
           </IconBtn>
           <IconBtn label="Delete" onClick={onDelete}>
-            <Trash2 className="h-4 w-4 text-red-600" />
+            <Trash2 className="h-4 w-4 text-rose-600" />
           </IconBtn>
         </div>
       </div>
@@ -102,7 +78,7 @@ export default function ContextToolbar({
   if (layer.type === 'text') {
     const dir = effectiveDir(layer)
     return (
-      <div className="flex h-11 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-zinc-200 bg-white px-3">
+      <div className="flex h-11 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-zinc-200 bg-white/95 px-3 backdrop-blur">
         <select
           aria-label="Quick font"
           value={layer.fontFamily}
@@ -164,8 +140,8 @@ export default function ContextToolbar({
         <button
           type="button"
           onClick={() => onUpdateText({ dir: dir === 'rtl' ? 'ltr' : 'rtl', align: dir === 'rtl' ? 'left' : 'right', letterSpacing: 0 })}
-          className={`h-7 rounded-md border px-2 text-[11px] font-semibold ${
-            dir === 'rtl' ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+          className={`h-7 rounded-md border px-2 text-[11px] font-semibold transition-colors ${
+            dir === 'rtl' ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
           }`}
           title="Toggle Right-to-Left (Urdu/Arabic) direction"
         >
@@ -175,8 +151,8 @@ export default function ContextToolbar({
         <button
           type="button"
           onClick={() => onUpdateText({ curve: (layer.curve ?? 0) === 0 ? 35 : 0 })}
-          className={`h-7 rounded-md border px-2 text-[11px] font-medium ${
-            (layer.curve ?? 0) !== 0 ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
+          className={`h-7 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+            (layer.curve ?? 0) !== 0 ? 'border-violet-300 bg-violet-50 text-violet-700' : 'border-zinc-200 text-zinc-600 hover:bg-zinc-50'
           }`}
         >
           Curve
@@ -187,7 +163,7 @@ export default function ContextToolbar({
             <Copy className="h-3.5 w-3.5" />
           </IconBtn>
           <IconBtn label="Delete" onClick={onDelete}>
-            <Trash2 className="h-3.5 w-3.5 text-red-600" />
+            <Trash2 className="h-3.5 w-3.5 text-rose-600" />
           </IconBtn>
         </div>
       </div>
@@ -204,21 +180,21 @@ export default function ContextToolbar({
       }
     }
     return (
-      <div className="flex h-11 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-zinc-200 bg-white px-3">
+      <div className="flex h-11 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-zinc-200 bg-white/95 px-3 backdrop-blur">
         <button
           type="button"
           disabled={!!busy}
           onClick={() => run('cutout', () => onCutout(layer))}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 px-2.5 text-[11px] font-medium text-zinc-700 hover:border-rose-200 hover:bg-rose-50/60 disabled:opacity-50"
         >
-          {busy === 'cutout' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eraser className="h-3.5 w-3.5" />}
+          {busy === 'cutout' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eraser className="h-3.5 w-3.5 text-rose-600" />}
           BG Remove
         </button>
         <button
           type="button"
           disabled={!!busy}
           onClick={() => run('up', () => onUpscale(layer, 2))}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 px-2.5 text-[11px] font-medium text-zinc-700 hover:border-blue-200 hover:bg-blue-50/60 disabled:opacity-50"
         >
           {busy === 'up' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUpRight className="h-3.5 w-3.5 text-[#146ef5]" />}
           Upscale 2×
@@ -227,17 +203,17 @@ export default function ContextToolbar({
           type="button"
           disabled={!!busy}
           onClick={() => run('crop', () => onSmartCrop(layer, '1:1'))}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 px-2.5 text-[11px] font-medium text-zinc-700 hover:border-emerald-200 hover:bg-emerald-50/60 disabled:opacity-50"
         >
-          {busy === 'crop' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Crop className="h-3.5 w-3.5" />}
+          {busy === 'crop' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Crop className="h-3.5 w-3.5 text-emerald-600" />}
           Focal Crop
         </button>
         <button
           type="button"
           onClick={onRefine}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-zinc-200 px-2.5 text-[11px] font-medium text-zinc-700 hover:border-violet-200 hover:bg-violet-50/60"
         >
-          <Scissors className="h-3.5 w-3.5" />
+          <Scissors className="h-3.5 w-3.5 text-violet-600" />
           Mask
         </button>
         {layer.originBox && (
@@ -245,7 +221,7 @@ export default function ContextToolbar({
             type="button"
             disabled={!!busy}
             onClick={() => run('reex', () => onReextract(layer))}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-teal-200 bg-teal-50 px-2.5 text-[11px] font-medium text-teal-700 hover:bg-teal-100 disabled:opacity-50"
           >
             {busy === 'reex' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
             Re-extract
@@ -259,7 +235,7 @@ export default function ContextToolbar({
             <Copy className="h-3.5 w-3.5" />
           </IconBtn>
           <IconBtn label="Delete" onClick={onDelete}>
-            <Trash2 className="h-3.5 w-3.5 text-red-600" />
+            <Trash2 className="h-3.5 w-3.5 text-rose-600" />
           </IconBtn>
         </div>
       </div>
@@ -267,7 +243,8 @@ export default function ContextToolbar({
   }
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-zinc-200 bg-white px-3 text-[12px]">
+    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-zinc-200 bg-white/95 px-3 text-[12px] backdrop-blur">
+      <span className="h-2 w-2 rounded-full bg-teal-500" />
       <span className="font-medium text-zinc-700">{layer.name}</span>
       <label className="relative h-7 w-7 cursor-pointer overflow-hidden rounded-md border border-zinc-200" style={{ background: layer.fill }} title="Shape fill">
         <input
@@ -282,7 +259,7 @@ export default function ContextToolbar({
           <Copy className="h-3.5 w-3.5" />
         </IconBtn>
         <IconBtn label="Delete" onClick={onDelete}>
-          <Trash2 className="h-3.5 w-3.5 text-red-600" />
+          <Trash2 className="h-3.5 w-3.5 text-rose-600" />
         </IconBtn>
       </div>
     </div>

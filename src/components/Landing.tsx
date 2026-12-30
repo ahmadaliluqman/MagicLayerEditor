@@ -40,11 +40,11 @@ type Props = {
 type RailView = 'home' | 'projects' | 'split' | 'templates'
 
 const CANVAS_FORMATS = [
-  { label: 'Poster', dims: '1080 × 1350', w: 1080, h: 1350, icon: Layers },
-  { label: 'Square Post', dims: '1080 × 1080', w: 1080, h: 1080, icon: Square },
-  { label: 'Story / Reel', dims: '1080 × 1920', w: 1080, h: 1920, icon: Smartphone },
-  { label: 'Widescreen', dims: '1280 × 720', w: 1280, h: 720, icon: Monitor },
-  { label: 'Presentation', dims: '1920 × 1080', w: 1920, h: 1080, icon: Maximize2 },
+  { label: 'Poster', dims: '1080 × 1350', w: 1080, h: 1350, icon: Layers, iconBg: 'bg-indigo-50 text-indigo-600', hoverBorder: 'hover:border-indigo-300 hover:bg-indigo-50/25' },
+  { label: 'Square Post', dims: '1080 × 1080', w: 1080, h: 1080, icon: Square, iconBg: 'bg-teal-50 text-teal-600', hoverBorder: 'hover:border-teal-300 hover:bg-teal-50/25' },
+  { label: 'Story / Reel', dims: '1080 × 1920', w: 1080, h: 1920, icon: Smartphone, iconBg: 'bg-rose-50 text-rose-600', hoverBorder: 'hover:border-rose-300 hover:bg-rose-50/25' },
+  { label: 'Widescreen', dims: '1280 × 720', w: 1280, h: 720, icon: Monitor, iconBg: 'bg-amber-50 text-amber-600', hoverBorder: 'hover:border-amber-300 hover:bg-amber-50/25' },
+  { label: 'Presentation', dims: '1920 × 1080', w: 1920, h: 1080, icon: Maximize2, iconBg: 'bg-sky-50 text-sky-600', hoverBorder: 'hover:border-sky-300 hover:bg-sky-50/25' },
 ]
 
 export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOpenDoc, onTemplateFile, onNavigate, error }: Props) {
@@ -188,7 +188,7 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
           <button
             type="button"
             onClick={() => onBlank(1080, 1350, 'Untitled design')}
-            className="mb-2 flex h-10 w-12 items-center justify-center rounded-xl bg-[#146ef5] text-white shadow-sm transition-colors hover:bg-[#0e58cc]"
+            className="mb-2 flex h-10 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-[#146ef5] to-indigo-600 text-white shadow-sm transition-all hover:from-[#0e58cc] hover:to-indigo-700"
             title="Create blank design"
           >
             <Plus className="h-5 w-5" />
@@ -196,19 +196,19 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
 
           {(
             [
-              ['home', Home, 'Home'],
-              ['projects', FolderOpen, 'Projects'],
-              ['split', Layers, 'Split'],
-              ['templates', LayoutTemplate, 'Templates'],
+              ['home', Home, 'Home', 'bg-blue-50 text-[#146ef5] ring-1 ring-blue-200/80'],
+              ['projects', FolderOpen, 'Projects', 'bg-indigo-50 text-indigo-600 ring-1 ring-indigo-200/80'],
+              ['split', Layers, 'Split', 'bg-teal-50 text-teal-600 ring-1 ring-teal-200/80'],
+              ['templates', LayoutTemplate, 'Templates', 'bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/80'],
             ] as const
-          ).map(([id, Icon, label]) => (
+          ).map(([id, Icon, label, activeCls]) => (
             <button
               key={id}
               type="button"
               onClick={() => setRail(id)}
               aria-pressed={rail === id}
-              className={`flex w-[60px] flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium transition-colors ${
-                rail === id ? 'bg-blue-50 text-[#146ef5]' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              className={`flex w-[60px] flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium transition-all ${
+                rail === id ? activeCls : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
               <Icon className="h-[18px] w-[18px]" />
@@ -240,8 +240,8 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
 
             {/* HOME & SPLIT: Useful Tools Front-and-Center */}
             {(rail === 'home' || rail === 'split') && (
-              <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white">
-                <div className="border-b border-slate-100 bg-gradient-to-r from-[#EAF2FF] via-[#F2F6FC] to-[#E6F4F8] px-6 py-6">
+              <section className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+                <div className="border-b border-slate-100 bg-gradient-to-r from-[#EEF4FF] via-[#F7F4FF] to-[#ECFAF6] px-6 py-6">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <h1 className="font-display text-[24px] font-bold tracking-tight text-slate-950 sm:text-[28px]">
@@ -255,16 +255,16 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
                       <button
                         type="button"
                         onClick={onSample}
-                        className="rounded-lg border border-slate-200/90 bg-white px-3 py-1.5 text-[12px] font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap"
+                        className="rounded-lg border border-slate-200/90 bg-white px-3 py-1.5 text-[12px] font-medium text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/40 whitespace-nowrap"
                       >
                         Sample English poster
                       </button>
                       <button
                         type="button"
                         onClick={onUrduSample}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white px-3 py-1.5 text-[12px] font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-1.5 text-[12px] font-medium text-emerald-800 hover:bg-emerald-100/70 whitespace-nowrap"
                       >
-                        <Languages className="h-3.5 w-3.5 text-[#146ef5]" />
+                        <Languages className="h-3.5 w-3.5 text-emerald-600" />
                         Sample Urdu RTL poster
                       </button>
                     </div>
@@ -281,10 +281,10 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
                       className={`flex items-center gap-4 rounded-xl border-2 border-dashed p-4 text-left transition-colors ${
                         drag
                           ? 'border-[#146ef5] bg-blue-50/70'
-                          : 'border-slate-300 bg-slate-50/70 hover:border-[#146ef5] hover:bg-blue-50/30'
+                          : 'border-slate-300 bg-slate-50/70 hover:border-indigo-400 hover:bg-indigo-50/30'
                       }`}
                     >
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#146ef5] text-white">
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#146ef5] to-indigo-600 text-white shadow-sm">
                         <ImageUp className="h-5 w-5" />
                       </span>
                       <div className="min-w-0">
@@ -304,11 +304,13 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
                           key={f.label}
                           type="button"
                           onClick={() => onBlank(f.w, f.h, f.label)}
-                          className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3 text-left transition-colors hover:border-[#146ef5] hover:bg-blue-50/25"
+                          className={`group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3 text-left transition-colors ${f.hoverBorder}`}
                         >
                           <div className="flex items-center justify-between">
-                            <f.icon className="h-4 w-4 text-slate-500 group-hover:text-[#146ef5]" />
-                            <Plus className="h-3.5 w-3.5 text-slate-300 group-hover:text-[#146ef5]" />
+                            <span className={`flex h-7 w-7 items-center justify-center rounded-lg ${f.iconBg}`}>
+                              <f.icon className="h-3.5 w-3.5" />
+                            </span>
+                            <Plus className="h-3.5 w-3.5 text-slate-300 group-hover:text-slate-600" />
                           </div>
                           <div className="mt-2.5">
                             <div className="text-[12px] font-semibold text-slate-900">{f.label}</div>
@@ -320,11 +322,13 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
                       <button
                         type="button"
                         onClick={openUrduWorkspace}
-                        className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3 text-left transition-colors hover:border-[#146ef5] hover:bg-blue-50/25"
+                        className="group flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3 text-left transition-colors hover:border-emerald-300 hover:bg-emerald-50/25"
                       >
                         <div className="flex items-center justify-between">
-                          <Languages className="h-4 w-4 text-slate-500 group-hover:text-[#146ef5]" />
-                          <Plus className="h-3.5 w-3.5 text-slate-300 group-hover:text-[#146ef5]" />
+                          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                            <Languages className="h-3.5 w-3.5" />
+                          </span>
+                          <Plus className="h-3.5 w-3.5 text-slate-300 group-hover:text-emerald-600" />
                         </div>
                         <div className="mt-2.5">
                           <div className="text-[12px] font-semibold text-slate-900">Urdu RTL</div>
@@ -336,12 +340,14 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
                         type="button"
                         onClick={() => setCustomOpen((v) => !v)}
                         className={`group flex flex-col justify-between rounded-xl border p-3 text-left transition-colors ${
-                          customOpen ? 'border-[#146ef5] bg-blue-50/40' : 'border-slate-200 bg-white hover:border-[#146ef5]'
+                          customOpen ? 'border-violet-300 bg-violet-50/40' : 'border-slate-200 bg-white hover:border-violet-300 hover:bg-violet-50/25'
                         }`}
                       >
                         <div className="flex items-center justify-between">
-                          <SlidersHorizontal className="h-4 w-4 text-slate-500 group-hover:text-[#146ef5]" />
-                          <Plus className="h-3.5 w-3.5 text-slate-300 group-hover:text-[#146ef5]" />
+                          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
+                            <SlidersHorizontal className="h-3.5 w-3.5" />
+                          </span>
+                          <Plus className="h-3.5 w-3.5 text-slate-300 group-hover:text-violet-600" />
                         </div>
                         <div className="mt-2.5">
                           <div className="text-[12px] font-semibold text-slate-900">Custom Size</div>

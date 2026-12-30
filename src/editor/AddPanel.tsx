@@ -304,7 +304,9 @@ export default function AddPanel({ doc, mode = 'both', onAdd, onCommit, notify }
           {mode === 'uploads' && (
             <div className="border-b border-zinc-100 px-4 py-4">
               <div className="flex items-center gap-2">
-                <ImagePlus className="h-4 w-4 text-[#146ef5]" />
+                <span className="flex h-6 w-6 items-center justify-center rounded-md bg-amber-50 text-amber-600">
+                  <ImagePlus className="h-3.5 w-3.5" />
+                </span>
                 <h2 className="text-[13px] font-semibold text-zinc-900">Uploads & Assets</h2>
               </div>
               <p className="mt-0.5 text-[12px] text-zinc-500">Insert photos, transparent logos, or SVG graphics onto the canvas.</p>
@@ -314,9 +316,9 @@ export default function AddPanel({ doc, mode = 'both', onAdd, onCommit, notify }
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="flex w-full flex-col items-center gap-1.5 rounded-xl border-2 border-dashed border-zinc-300 px-3 py-7 text-[12px] text-zinc-600 transition-colors hover:border-[#146ef5] hover:bg-blue-50/40"
+              className="flex w-full flex-col items-center gap-1.5 rounded-xl border-2 border-dashed border-zinc-300 px-3 py-7 text-[12px] text-zinc-600 transition-colors hover:border-amber-400 hover:bg-amber-50/40"
             >
-              <ImagePlus className="h-6 w-6 text-[#146ef5]" />
+              <ImagePlus className="h-6 w-6 text-amber-600" />
               <span className="font-semibold text-zinc-800">Upload image or logo</span>
               <span>PNG, JPG, WebP or SVG</span>
             </button>

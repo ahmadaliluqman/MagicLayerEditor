@@ -236,7 +236,9 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
     <div>
       <div className="border-b border-zinc-100 p-4">
         <div className="flex items-center gap-2">
-          <Wand2 className="h-4 w-4 text-[#146ef5]" />
+          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-violet-50 text-violet-600">
+            <Wand2 className="h-3.5 w-3.5" />
+          </span>
           <h2 className="text-[13px] font-semibold text-zinc-900">Smart Tools</h2>
         </div>
         <p className="mt-1 text-[12px] text-zinc-500">Layout arrangement, typography pairing, vector builder & detection repair.</p>
@@ -245,7 +247,7 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
       {hasSource && (
         <Section title="Refine Layer Detection">
           {!doc.aiInsights?.aiUsed && doc.aiInsights?.aiError && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-900">
+            <div className="rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 text-[11px] leading-relaxed text-amber-900">
               {doc.aiInsights.aiError}
             </div>
           )}
@@ -254,18 +256,18 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
             value={hint}
             onChange={(e) => setHint(e.target.value)}
             placeholder="Optional note: e.g. Keep the portrait whole and group the Urdu headline"
-            className="w-full resize-none rounded-lg border border-zinc-200 px-2.5 py-2 text-[12px] text-zinc-800 outline-none focus:border-[#146ef5]"
+            className="w-full resize-none rounded-lg border border-zinc-200 px-2.5 py-2 text-[12px] text-zinc-800 outline-none focus:border-violet-500"
           />
-          <Button onClick={handleRescan} disabled={rescanning} className="w-full">
-            {rescanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+          <Button onClick={handleRescan} disabled={rescanning} className="w-full hover:border-violet-200 hover:bg-violet-50/50">
+            {rescanning ? <Loader2 className="h-4 w-4 animate-spin text-violet-600" /> : <RefreshCw className="h-4 w-4 text-violet-600" />}
             {rescanning ? 'Re-analyzing layers...' : 'Re-analyze Layers'}
           </Button>
         </Section>
       )}
 
       <Section title="Auto Arrange">
-        <Button onClick={fetchLayouts} disabled={loadingLayouts} className="w-full">
-          {loadingLayouts ? <Loader2 className="h-4 w-4 animate-spin" /> : <LayoutGrid className="h-4 w-4" />}
+        <Button onClick={fetchLayouts} disabled={loadingLayouts} className="w-full hover:border-indigo-200 hover:bg-indigo-50/50">
+          {loadingLayouts ? <Loader2 className="h-4 w-4 animate-spin text-indigo-600" /> : <LayoutGrid className="h-4 w-4 text-indigo-600" />}
           {loadingLayouts ? 'Arranging composition...' : 'Suggest 3 Compositions'}
         </Button>
         {layouts.length > 0 && (
@@ -346,8 +348,8 @@ export default function AiPanel({ doc, selectedLayer, hasSource, onCommit, onAdd
       )}
 
       <Section title="Font Pairings">
-        <Button onClick={fetchFontPairings} disabled={loadingFonts} className="w-full">
-          {loadingFonts ? <Loader2 className="h-4 w-4 animate-spin" /> : <Type className="h-4 w-4" />}
+        <Button onClick={fetchFontPairings} disabled={loadingFonts} className="w-full hover:border-teal-200 hover:bg-teal-50/50">
+          {loadingFonts ? <Loader2 className="h-4 w-4 animate-spin text-teal-600" /> : <Type className="h-4 w-4 text-teal-600" />}
           {loadingFonts ? 'Matching fonts...' : 'Suggest Font Pairings'}
         </Button>
         <div className="space-y-1.5">

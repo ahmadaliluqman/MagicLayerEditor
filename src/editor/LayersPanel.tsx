@@ -90,7 +90,15 @@ export default function LayersPanel({ layers, selectedIds, onSelect, onHover, on
               <GripVertical className="h-3.5 w-3.5 shrink-0 text-zinc-300 opacity-0 group-hover:opacity-100" />
               <span
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
-                  active ? 'border-blue-200 bg-white text-[#146ef5]' : 'border-zinc-200 bg-white text-zinc-500'
+                  active
+                    ? 'border-indigo-200 bg-white text-indigo-600'
+                    : l.type === 'text'
+                      ? 'border-zinc-200 bg-blue-50/50 text-[#146ef5]'
+                      : l.type === 'shape'
+                        ? 'border-zinc-200 bg-teal-50/50 text-teal-600'
+                        : l.kind === 'photo' || l.kind === 'upload'
+                          ? 'border-zinc-200 bg-amber-50/50 text-amber-600'
+                          : 'border-zinc-200 bg-violet-50/50 text-violet-600'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />

@@ -407,8 +407,14 @@ export async function analyzeImage(
         aiError = 'Smart vision returned no layers for this image; used local separation instead.'
       }
     } catch (e) {
-      console.warn('AI analyze unavailable, using local CV fallback:', e)
-      const msg = e instanceof Error ? e.message : 'Smart detection unreachable.'
+      console.warn('Cloud vision unavailable, using local CV fallback:', e)
+      const code = (e as Error & { code?: string })?.code
+      const msg =
+        code === 'NO_API_KEY'
+          ? 'Local layer separation active (cloud vision service offline on this server).'
+          : e instanceof Error
+            ? e.message
+            : 'Using local layer separation.'
       aiError = msg
       note = msg
     }

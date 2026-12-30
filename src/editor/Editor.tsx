@@ -3,9 +3,12 @@ import {
   ArrowLeft,
   BookmarkCheck,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileJson,
   Image as ImageIcon,
+  Info,
   Layers,
   LayoutTemplate,
   Maximize,
@@ -20,6 +23,7 @@ import {
   Undo2,
   Upload,
   Wand2,
+  X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Logo from '../components/Logo'
@@ -80,6 +84,11 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   const [savedProjects, setSavedProjects] = useState<SavedProjectMeta[]>([])
   const [palette, setPalette] = useState<string[]>([])
   const [refineId, setRefineId] = useState<string | null>(null)
+  const [leftWidth, setLeftWidth] = useState(276)
+  const [leftCollapsed, setLeftCollapsed] = useState(false)
+  const [rightWidth, setRightWidth] = useState(292)
+  const [docSummaryOpen, setDocSummaryOpen] = useState(false)
+  const [resizingSide, setResizingSide] = useState<'left' | 'right' | null>(null)
   const clipboard = useRef<Layer[]>([])
   const mainRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<Konva.Stage>(null)
@@ -91,18 +100,53 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   const selectedLayers = useMemo(() => doc.layers.filter((l) => selectedIds.includes(l.id)), [doc.layers, selectedIds])
   const selected = selectedLayers.length === 1 ? selectedLayers[0] : null
   const refineLayer = doc.layers.find((l) => l.id === refineId) ?? null
+  const showRightPanel = Boolean(selected || selectedLayers.length > 1 || docSummaryOpen)
 
   const notify = useCallback((m: string) => setToast(m), [])
-  useEffect(() => {
-    if (initial.aiInsights?.aiError) {
-      setToast(initial.aiInsights.aiError)
-    }
-  }, [initial.aiInsights?.aiError])
   useEffect(() => {
     if (!toast) return
     const t = setTimeout(() => setToast(null), 4200)
     return () => clearTimeout(t)
   }, [toast])
+
+  const startResize = useCallback(
+    (side: 'left' | 'right', e: React.PointerEvent) => {
+      e.preventDefault()
+      const startX = e.clientX
+      const startW = side === 'left' ? (leftCollapsed ? 0 : leftWidth) : rightWidth
+      setResizingSide(side)
+      document.body.style.cursor = 'col-resize'
+      document.body.style.userSelect = 'none'
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX
+        if (side === 'left') {
+          const next = startW + dx
+          if (next < 145) {
+            setLeftCollapsed(true)
+          } else {
+            setLeftCollapsed(false)
+            setLeftWidth(Math.max(210, Math.min(440, next)))
+          }
+        } else {
+          const next = startW - dx
+          setRightWidth(Math.max(240, Math.min(440, next)))
+        }
+      }
+
+      const onUp = () => {
+        setResizingSide(null)
+        document.body.style.cursor = ''
+        document.body.style.userSelect = ''
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', onUp)
+      }
+
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+    },
+    [leftCollapsed, leftWidth, rightWidth],
+  )
 
   useEffect(() => {
     setCustomW(String(Math.round(doc.width)))
@@ -840,14 +884,20 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
 
   const zoomTo = (z: number) => setZoomMode(Math.max(0.05, Math.min(4, Math.round(z * 100) / 100)))
 
-  const navItems: [Tab, typeof Layers, string][] = [
-    ['layers', Layers, 'Layers'],
-    ['elements', Shapes, 'Elements'],
-    ['text', Type, 'Text'],
-    ['uploads', Upload, 'Uploads'],
-    ['background', ImageIcon, 'Backdrop'],
-    ['ai', Wand2, 'Smart Tools'],
-    ['templates', LayoutTemplate, 'Templates'],
+  const navItems: {
+    id: Tab
+    Icon: typeof Layers
+    label: string
+    activeCls: string
+    iconCls: string
+  }[] = [
+    { id: 'layers', Icon: Layers, label: 'Layers', activeCls: 'bg-indigo-50 text-indigo-600 ring-1 ring-indigo-200/80', iconCls: 'group-hover:text-indigo-600' },
+    { id: 'elements', Icon: Shapes, label: 'Elements', activeCls: 'bg-teal-50 text-teal-600 ring-1 ring-teal-200/80', iconCls: 'group-hover:text-teal-600' },
+    { id: 'text', Icon: Type, label: 'Text', activeCls: 'bg-blue-50 text-[#146ef5] ring-1 ring-blue-200/80', iconCls: 'group-hover:text-[#146ef5]' },
+    { id: 'uploads', Icon: Upload, label: 'Uploads', activeCls: 'bg-amber-50 text-amber-600 ring-1 ring-amber-200/80', iconCls: 'group-hover:text-amber-600' },
+    { id: 'background', Icon: ImageIcon, label: 'Backdrop', activeCls: 'bg-sky-50 text-sky-600 ring-1 ring-sky-200/80', iconCls: 'group-hover:text-sky-600' },
+    { id: 'ai', Icon: Wand2, label: 'Smart Tools', activeCls: 'bg-violet-50 text-violet-600 ring-1 ring-violet-200/80', iconCls: 'group-hover:text-violet-600' },
+    { id: 'templates', Icon: LayoutTemplate, label: 'Templates', activeCls: 'bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200/80', iconCls: 'group-hover:text-emerald-600' },
   ]
 
   return (
@@ -877,9 +927,9 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
           <button
             type="button"
             onClick={() => setResizeOpen((v) => !v)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-[12px] font-medium text-zinc-700 hover:border-indigo-200 hover:bg-indigo-50/40"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-500" />
+            <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-500" />
             Resize
           </button>
           {resizeOpen && (
@@ -940,11 +990,11 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               onPointerUp={() => setCompare(false)}
               onPointerLeave={() => setCompare(false)}
               className={`hidden h-9 select-none items-center gap-1.5 rounded-lg border px-3 text-[12px] font-medium transition-colors lg:inline-flex ${
-                compare ? 'border-[#146ef5] bg-blue-50 text-[#0e58cc]' : 'border-zinc-200 text-zinc-700 hover:bg-zinc-50'
+                compare ? 'border-violet-400 bg-violet-50 text-violet-700' : 'border-zinc-200 text-zinc-700 hover:border-violet-200 hover:bg-violet-50/40'
               }`}
               title="Hold to compare with original photo"
             >
-              <ScanEye className="h-4 w-4" />
+              <ScanEye className="h-4 w-4 text-violet-600" />
               Compare
             </button>
           )}
@@ -953,10 +1003,10 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
             type="button"
             onClick={handleSaveProject}
             disabled={saving}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-[12px] font-medium text-zinc-800 transition-colors hover:bg-zinc-50 disabled:opacity-50"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-[12px] font-medium text-zinc-800 transition-colors hover:border-emerald-200 hover:bg-emerald-50/40 disabled:opacity-50"
             title="Save reusable project (Ctrl+S)"
           >
-            {savedAt ? <BookmarkCheck className="h-4 w-4 text-emerald-600" /> : <Save className="h-4 w-4 text-zinc-600" />}
+            {savedAt ? <BookmarkCheck className="h-4 w-4 text-emerald-600" /> : <Save className="h-4 w-4 text-emerald-600" />}
             <span className="hidden sm:inline">{saving ? 'Saving...' : 'Save project'}</span>
           </button>
 
@@ -965,7 +1015,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               type="button"
               onClick={() => setExportOpen((v) => !v)}
               disabled={exporting}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#146ef5] px-3.5 text-[12px] font-semibold text-white transition-colors hover:bg-[#0e58cc] disabled:opacity-50"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#146ef5] to-indigo-600 px-3.5 text-[12px] font-semibold text-white shadow-sm transition-all hover:from-[#0e58cc] hover:to-indigo-700 disabled:opacity-50"
               aria-expanded={exportOpen}
             >
               <Download className="h-4 w-4" />
@@ -984,7 +1034,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
                   ].map((o) => (
                     <button key={o.t} type="button" onClick={() => exportAs(o.t)} className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-zinc-50">
                       <span className="flex h-8 w-8 items-center justify-center rounded-md bg-zinc-100 text-zinc-600">
-                        {o.t === 'json' ? <FileJson className="h-4 w-4" /> : <ImageIcon className="h-4 w-4" />}
+                        {o.t === 'json' ? <FileJson className="h-4 w-4 text-amber-600" /> : <ImageIcon className="h-4 w-4 text-[#146ef5]" />}
                       </span>
                       <span>
                         <span className="block text-[12px] font-semibold text-zinc-900">{o.title}</span>
@@ -999,25 +1049,39 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         <nav className="flex w-[72px] shrink-0 flex-col items-center gap-1 border-r border-zinc-200 bg-white py-2.5" aria-label="Studio tools">
-          {navItems.map(([id, Icon, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              aria-pressed={tab === id}
-              className={`flex w-[58px] flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium transition-colors ${
-                tab === id ? 'bg-blue-50 text-[#146ef5]' : 'text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900'
-              }`}
-            >
-              <Icon className="h-[18px] w-[18px]" />
-              <span className="leading-tight">{label}</span>
-            </button>
-          ))}
+          {navItems.map(({ id, Icon, label, activeCls, iconCls }) => {
+            const active = !leftCollapsed && tab === id
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  if (tab === id) setLeftCollapsed((c) => !c)
+                  else {
+                    setTab(id)
+                    setLeftCollapsed(false)
+                  }
+                }}
+                aria-pressed={active}
+                title={active ? `Collapse ${label}` : `Open ${label}`}
+                className={`group flex w-[58px] flex-col items-center gap-1 rounded-xl py-2 text-[10px] font-medium transition-all ${
+                  active ? activeCls : 'text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900'
+                }`}
+              >
+                <Icon className={`h-[18px] w-[18px] transition-colors ${active ? '' : iconCls}`} />
+                <span className="leading-tight">{label}</span>
+              </button>
+            )
+          })}
         </nav>
 
-        <aside className="w-[280px] shrink-0 overflow-y-auto border-r border-zinc-200 bg-white">
+        {!leftCollapsed && (
+          <aside
+            style={{ width: leftWidth }}
+            className="shrink-0 overflow-y-auto border-r border-zinc-200 bg-white"
+          >
           {tab === 'ai' && (
             <AiPanel
               doc={doc}
@@ -1099,10 +1163,33 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
           )}
           {tab === 'background' && <BackgroundPanel bg={doc.background} palette={palette} hasSource={hasSource} onChange={updateBg} notify={notify} />}
         </aside>
+        )}
+
+        {/* Left Drawer Drag Splitter & Collapse Handle */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize left panel"
+          onPointerDown={(e) => startResize('left', e)}
+          className={`group relative z-20 flex w-2 -mx-1 shrink-0 cursor-col-resize items-center justify-center transition-colors ${
+            resizingSide === 'left' ? 'bg-[#146ef5]/25' : 'hover:bg-[#146ef5]/15'
+          }`}
+        >
+          <div className={`h-full w-px transition-colors ${resizingSide === 'left' ? 'bg-[#146ef5]' : 'group-hover:bg-[#146ef5]'}`} />
+          <button
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setLeftCollapsed((c) => !c)}
+            title={leftCollapsed ? 'Expand tool panel' : 'Collapse tool panel'}
+            aria-label={leftCollapsed ? 'Expand tool panel' : 'Collapse tool panel'}
+            className="absolute left-1/2 top-1/2 flex h-11 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-500 opacity-75 shadow-sm transition-all hover:border-[#146ef5] hover:text-[#146ef5] hover:opacity-100 group-hover:opacity-100"
+          >
+            {leftCollapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronLeft className="h-3 w-3" />}
+          </button>
+        </div>
 
         <div className="flex min-w-0 flex-1 flex-col">
           <ContextToolbar
-            doc={doc}
             layer={selected}
             selectedCount={selectedLayers.length}
             onUpdateText={(patch, key) => selected && updateText(selected.id, patch, key)}
@@ -1114,8 +1201,6 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
             onSmartCrop={handleSmartCrop}
             onReextract={reextractLayer}
             onRefine={() => selected && openRefine(selected.id)}
-            onOpenAiLayout={() => setTab('ai')}
-            onOpenResize={() => setResizeOpen(true)}
           />
 
           <main
@@ -1129,7 +1214,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               if (e.target === e.currentTarget) setSelectedIds([])
             }}
           >
-            <div className="flex min-h-full min-w-full items-center justify-center p-12" onMouseDown={(e) => e.target === e.currentTarget && setSelectedIds([])}>
+            <div className="flex min-h-full min-w-full items-center justify-center p-10" onMouseDown={(e) => e.target === e.currentTarget && setSelectedIds([])}>
               <div className={`shadow-[0_1px_2px_rgba(0,0,0,0.06),0_12px_40px_-12px_rgba(24,24,27,0.25)] ${doc.background.mode === 'transparent' ? 'checker' : 'bg-white'}`}>
                 <CanvasStage
                   doc={doc}
@@ -1154,11 +1239,32 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
           </main>
 
           <footer className="flex h-9 shrink-0 items-center justify-between border-t border-zinc-200 bg-white px-4 text-[11px] text-zinc-500">
-            <div className="flex items-center gap-3">
-              <span className="font-mono tabular-nums">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setResizeOpen(true)}
+                className="rounded px-1.5 py-0.5 font-mono tabular-nums text-zinc-700 hover:bg-zinc-100"
+                title="Resize canvas"
+              >
                 {Math.round(doc.width)} × {Math.round(doc.height)} px
-              </span>
+              </button>
+              <span className="text-zinc-300">·</span>
               <span>{doc.layers.length} layers</span>
+              {!selected && selectedLayers.length <= 1 && (
+                <>
+                  <span className="text-zinc-300">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setDocSummaryOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium transition-colors ${
+                      docSummaryOpen ? 'bg-indigo-50 text-indigo-700' : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900'
+                    }`}
+                  >
+                    <Info className="h-3 w-3" />
+                    {docSummaryOpen ? 'Hide info' : 'Canvas info & shortcuts'}
+                  </button>
+                </>
+              )}
             </div>
             <div className="flex items-center gap-1">
               <IconBtn label="Zoom out" onClick={() => zoomTo(zoom / 1.15)} className="h-7 min-w-7">
@@ -1177,40 +1283,70 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
           </footer>
         </div>
 
-        <aside className="w-[292px] shrink-0 overflow-y-auto border-l border-zinc-200 bg-white">
-          {selected ? (
-            <Inspector
-              key={selected.id}
-              layer={selected}
-              palette={palette}
-              update={(fn, key) => updateLayer(selected.id, fn, key)}
-              updateText={(patch, key) => updateText(selected.id, patch, key)}
-              onDelete={() => deleteLayers([selected.id])}
-              onDuplicate={() => insertCopies([selected], 24)}
-              onArrange={(a) => arrange(selected.id, a)}
-              onAlign={align}
-              onRefine={() => openRefine(selected.id)}
-              onToGraphic={() => toGraphic(selected.id)}
-              onSplitTextLines={() => splitTextLines(selected.id)}
-              onReextract={reextractLayer}
-              textRef={textRef}
-              notify={notify}
-            />
-          ) : selectedLayers.length > 1 ? (
-            <MultiInspector
-              layers={selectedLayers}
-              onAlign={align}
-              onDistribute={distribute}
-              onMerge={mergeSelection}
-              onMergeText={mergeTextSelection}
-              onDuplicate={() => insertCopies(selectedLayers, 24)}
-              onDelete={() => deleteLayers(selectedLayers.map((l) => l.id))}
-              onOpacity={(v) => updateMany(selectedLayers.map((l) => l.id), (l) => ({ ...l, opacity: v }), 'multi-opacity')}
-            />
-          ) : (
-            <DocSummary counts={counts} hasSource={hasSource} doc={doc} onOpenAi={() => setTab('ai')} />
-          )}
-        </aside>
+        {showRightPanel && (
+          <>
+            {/* Right Inspector Drag Splitter */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize inspector panel"
+              onPointerDown={(e) => startResize('right', e)}
+              className={`group relative z-20 flex w-2 -mx-1 shrink-0 cursor-col-resize items-center justify-center transition-colors ${
+                resizingSide === 'right' ? 'bg-indigo-500/25' : 'hover:bg-indigo-500/15'
+              }`}
+            >
+              <div className={`h-full w-px transition-colors ${resizingSide === 'right' ? 'bg-indigo-500' : 'group-hover:bg-indigo-500'}`} />
+              <span className="pointer-events-none h-8 w-1 rounded-full bg-zinc-300 opacity-0 transition-opacity group-hover:opacity-100" />
+            </div>
+
+            <aside
+              style={{ width: rightWidth }}
+              className="shrink-0 overflow-y-auto border-l border-zinc-200 bg-white"
+            >
+              {selected ? (
+                <Inspector
+                  key={selected.id}
+                  layer={selected}
+                  palette={palette}
+                  update={(fn, key) => updateLayer(selected.id, fn, key)}
+                  updateText={(patch, key) => updateText(selected.id, patch, key)}
+                  onDelete={() => deleteLayers([selected.id])}
+                  onDuplicate={() => insertCopies([selected], 24)}
+                  onArrange={(a) => arrange(selected.id, a)}
+                  onAlign={align}
+                  onRefine={() => openRefine(selected.id)}
+                  onToGraphic={() => toGraphic(selected.id)}
+                  onSplitTextLines={() => splitTextLines(selected.id)}
+                  onReextract={reextractLayer}
+                  textRef={textRef}
+                  notify={notify}
+                />
+              ) : selectedLayers.length > 1 ? (
+                <MultiInspector
+                  layers={selectedLayers}
+                  onAlign={align}
+                  onDistribute={distribute}
+                  onMerge={mergeSelection}
+                  onMergeText={mergeTextSelection}
+                  onDuplicate={() => insertCopies(selectedLayers, 24)}
+                  onDelete={() => deleteLayers(selectedLayers.map((l) => l.id))}
+                  onOpacity={(v) => updateMany(selectedLayers.map((l) => l.id), (l) => ({ ...l, opacity: v }), 'multi-opacity')}
+                />
+              ) : (
+                <DocSummary
+                  counts={counts}
+                  hasSource={hasSource}
+                  doc={doc}
+                  onOpenAi={() => {
+                    setTab('ai')
+                    setLeftCollapsed(false)
+                  }}
+                  onClose={() => setDocSummaryOpen(false)}
+                />
+              )}
+            </aside>
+          </>
+        )}
       </div>
 
       {refineLayer && refineLayer.type !== 'shape' && (
@@ -1226,7 +1362,19 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   )
 }
 
-function DocSummary({ counts, hasSource, doc, onOpenAi }: { counts: Record<string, number>; hasSource: boolean; doc: Doc; onOpenAi: () => void }) {
+function DocSummary({
+  counts,
+  hasSource,
+  doc,
+  onOpenAi,
+  onClose,
+}: {
+  counts: Record<string, number>
+  hasSource: boolean
+  doc: Doc
+  onOpenAi: () => void
+  onClose: () => void
+}) {
   const rows = [
     ['Text blocks', counts.text],
     ['Graphics & shapes', counts.graphic + counts.shape],
@@ -1237,7 +1385,18 @@ function DocSummary({ counts, hasSource, doc, onOpenAi }: { counts: Record<strin
   ].filter(([, n]) => (n as number) > 0)
   return (
     <div className="p-4">
-      <h2 className="text-[13px] font-semibold text-zinc-900">{hasSource ? 'Extracted Layers' : 'Design Canvas'}</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-[13px] font-semibold text-zinc-900">{hasSource ? 'Extracted Layers' : 'Design Canvas'}</h2>
+        <button
+          type="button"
+          onClick={onClose}
+          title="Hide panel"
+          aria-label="Hide panel"
+          className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
       <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
         {hasSource
           ? 'Click any layer to edit Urdu/English text, curve titles, upscale photos, or fix detections.'
@@ -1252,7 +1411,7 @@ function DocSummary({ counts, hasSource, doc, onOpenAi }: { counts: Record<strin
         <button
           type="button"
           onClick={onOpenAi}
-          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-[12px] font-semibold text-[#0e58cc] hover:bg-blue-100"
+          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-[12px] font-semibold text-violet-700 hover:bg-violet-100"
         >
           <Wand2 className="h-3.5 w-3.5" />
           Open Smart Tools & Auto Arrange
