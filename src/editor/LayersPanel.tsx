@@ -1,4 +1,4 @@
-import { Eye, EyeOff, GripVertical, Image as ImageIcon, Lock, LockOpen, Search, Shapes, Smile, Stamp, Type } from 'lucide-react'
+import { Eye, EyeOff, Film, GripVertical, Image as ImageIcon, Lock, LockOpen, Search, Shapes, Smile, Stamp, Type } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { effectiveDir } from '../lib/text'
 import type { Layer } from '../lib/types'
@@ -15,6 +15,7 @@ type Props = {
 const iconFor = (l: Layer) => {
   if (l.type === 'text') return Type
   if (l.type === 'shape') return Shapes
+  if (l.type === 'video') return Film
   if (l.kind === 'logo') return Stamp
   if (l.kind === 'icon') return Smile
   if (l.kind === 'shape') return Shapes
@@ -96,9 +97,11 @@ export default function LayersPanel({ layers, selectedIds, onSelect, onHover, on
                       ? 'border-zinc-200 bg-blue-50/50 text-[#146ef5]'
                       : l.type === 'shape'
                         ? 'border-zinc-200 bg-teal-50/50 text-teal-600'
-                        : l.kind === 'photo' || l.kind === 'upload'
-                          ? 'border-zinc-200 bg-amber-50/50 text-amber-600'
-                          : 'border-zinc-200 bg-violet-50/50 text-violet-600'
+                        : l.type === 'video'
+                          ? 'border-zinc-200 bg-rose-50/50 text-rose-600'
+                          : l.kind === 'photo' || l.kind === 'upload'
+                            ? 'border-zinc-200 bg-amber-50/50 text-amber-600'
+                            : 'border-zinc-200 bg-violet-50/50 text-violet-600'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />

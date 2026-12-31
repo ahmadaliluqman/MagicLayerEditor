@@ -5,8 +5,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CopyPlus,
   Download,
   FileJson,
+  FileText,
   Image as ImageIcon,
   Info,
   Layers,
@@ -15,10 +17,12 @@ import {
   Minus,
   Plus,
   Redo2,
+  RefreshCw,
   Save,
   ScanEye,
   Shapes,
   SlidersHorizontal,
+  Trash2,
   Type,
   Undo2,
   Upload,
@@ -27,12 +31,24 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Logo from '../components/Logo'
-import { analyzeImage, reextractLayerFromOriginal } from '../lib/analyze'
+import { analyzeImage, grabFromPhoto, reextractLayerFromOriginal } from '../lib/analyze'
 import { ensureFont, nearestWeight } from '../lib/fonts'
+import { exportPagesToPdf } from '../lib/pdf'
 import { getProject, listProjects, saveProject, type SavedProjectMeta } from '../lib/projects'
 import { STUDIO_TEMPLATES } from '../lib/sample'
 import { effectiveDir, measureText, relayout, toLive } from '../lib/text'
-import { DEFAULT_ADJUST, uid, type Background, type Doc, type ImageLayer, type Layer, type TextLayer } from '../lib/types'
+import {
+  DEFAULT_ADJUST,
+  ensureDocPages,
+  switchDocPage,
+  uid,
+  type Background,
+  type Doc,
+  type DocPage,
+  type ImageLayer,
+  type Layer,
+  type TextLayer,
+} from '../lib/types'
 import { removeFlatBackground, upscaleCanvas } from '../lib/vision'
 import AddPanel from './AddPanel'
 import AiPanel from './AiPanel'
@@ -44,7 +60,9 @@ import ElementsPanel from './ElementsPanel'
 import { downloadURL, extractPalette, getImage, readFileAsDataURL } from './imaging'
 import Inspector, { type Arrange } from './Inspector'
 import LayersPanel from './LayersPanel'
-import MaskEditor, { type RefineResult, type Trimmed } from './MaskEditor'
+import MagicExpandModal from './MagicExpandModal'
+import MagicSwitchModal from './MagicSwitchModal'
+import MaskEditor, { type BrushTool, type RefineResult, type Trimmed } from './MaskEditor'
 import MultiInspector from './MultiInspector'
 import { IconBtn } from './ui'
 import { useHistory } from './useHistory'
@@ -64,9 +82,12 @@ const CANVAS_PRESETS = [
 ]
 
 export default function Editor({ initial, onExit }: { initial: Doc; onExit: () => void }) {
-  const h = useHistory(initial)
+  const h = useHistory(ensureDocPages(initial))
   const doc = h.present
   const { commit } = h
+  const normalizedPagesDoc = useMemo(() => ensureDocPages(doc), [doc])
+  const pages = normalizedPagesDoc.pages!
+  const activePageIndex = normalizedPagesDoc.activePageIndex ?? 0
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>(initial.layers.some((l) => l.detected) ? 'layers' : 'elements')
@@ -84,6 +105,9 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   const [savedProjects, setSavedProjects] = useState<SavedProjectMeta[]>([])
   const [palette, setPalette] = useState<string[]>([])
   const [refineId, setRefineId] = useState<string | null>(null)
+  const [refineTool, setRefineTool] = useState<BrushTool>('erase')
+  const [expandId, setExpandId] = useState<string | null>(null)
+  const [switchOpen, setSwitchOpen] = useState(false)
   const [leftWidth, setLeftWidth] = useState(276)
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [rightWidth, setRightWidth] = useState(292)
@@ -100,6 +124,10 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   const selectedLayers = useMemo(() => doc.layers.filter((l) => selectedIds.includes(l.id)), [doc.layers, selectedIds])
   const selected = selectedLayers.length === 1 ? selectedLayers[0] : null
   const refineLayer = doc.layers.find((l) => l.id === refineId) ?? null
+  const expandLayer = useMemo(() => {
+    const l = doc.layers.find((x) => x.id === expandId)
+    return l && l.type === 'image' ? l : null
+  }, [doc.layers, expandId])
   const showRightPanel = Boolean(selected || selectedLayers.length > 1 || docSummaryOpen)
 
   const notify = useCallback((m: string) => setToast(m), [])
@@ -500,12 +528,13 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   )
 
   const openRefine = useCallback(
-    (id: string) => {
+    (id: string, tool: BrushTool = 'erase') => {
       const l = doc.layers.find((x) => x.id === id)
       if (!l) return
       if (l.type === 'image' && l.crop && (l.crop.t || l.crop.r || l.crop.b || l.crop.l)) return notify('Reset the crop before refining this layer')
       if (l.type === 'text' && !l.raster) return notify('Refine works on original-pixel text. Use “Is a graphic” first.')
-      if (l.type === 'shape') return
+      if (l.type !== 'image' && l.type !== 'text') return
+      setRefineTool(tool)
       setRefineId(id)
     },
     [doc.layers, notify],
@@ -515,7 +544,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
     (res: RefineResult) => {
       const l = refineLayer
       setRefineId(null)
-      if (!l || l.type === 'shape') return
+      if (!l || (l.type !== 'image' && l.type !== 'text')) return
       const sx = l.width / res.natW
       const sy = l.height / res.natH
       const th = (l.rotation * Math.PI) / 180
@@ -669,6 +698,122 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
       }
     },
     [updateLayer, notify],
+  )
+
+  const handleGrabPhoto = useCallback(
+    async (l: ImageLayer, mode: 'subject' | 'text') => {
+      try {
+        notify(mode === 'text' ? 'Grabbing editable text from photo...' : 'Separating main subject from photo...')
+        const { layers: grabbed, updatedBackgroundSrc } = await grabFromPhoto(l, mode)
+        if (!grabbed.length) {
+          return notify(mode === 'text' ? 'No crisp printed text detected on that photo' : 'No distinct foreground subject found to grab')
+        }
+        commit((d) => {
+          const idx = d.layers.findIndex((x) => x.id === l.id)
+          const updated = updatedBackgroundSrc
+            ? d.layers.map((x) => (x.id === l.id && x.type === 'image' ? { ...x, src: updatedBackgroundSrc } : x))
+            : [...d.layers]
+          updated.splice(idx >= 0 ? idx + 1 : updated.length, 0, ...grabbed)
+          return { ...d, layers: updated }
+        })
+        setSelectedIds(grabbed.map((g) => g.id))
+        notify(`Grabbed ${grabbed.length} editable ${mode === 'text' ? 'text' : 'subject'} layer${grabbed.length > 1 ? 's' : ''}`)
+      } catch (e) {
+        notify(e instanceof Error ? e.message : 'Magic Grab failed')
+      }
+    },
+    [commit, notify],
+  )
+
+  /* -------------------------------------------------------------- pages */
+
+  const selectPage = useCallback(
+    (idx: number) => {
+      setSelectedIds([])
+      setHoveredId(null)
+      commit((d) => switchDocPage(d, idx), 'page-switch')
+    },
+    [commit],
+  )
+
+  const addBlankPage = useCallback(() => {
+    setSelectedIds([])
+    commit((d) => {
+      const norm = ensureDocPages(d)
+      const list = norm.pages!
+      const newPage: DocPage = {
+        id: uid(),
+        name: `Page ${list.length + 1}`,
+        width: d.width,
+        height: d.height,
+        exportScale: d.exportScale,
+        layers: [],
+        background: {
+          mode: 'color',
+          color: '#ffffff',
+          gradient: { from: '#146ef5', to: '#6d28d9', angle: 135 },
+          image: null,
+          cleanSrc: '',
+          originalSrc: '',
+        },
+      }
+      const nextPages = [...list, newPage]
+      return switchDocPage({ ...norm, pages: nextPages }, nextPages.length - 1)
+    })
+    notify('Added new page')
+  }, [commit, notify])
+
+  const duplicateActivePage = useCallback(() => {
+    setSelectedIds([])
+    commit((d) => {
+      const norm = ensureDocPages(d)
+      const list = norm.pages!
+      const curIdx = norm.activePageIndex ?? 0
+      const cur = list[curIdx]
+      const copy: DocPage = {
+        ...cur,
+        id: uid(),
+        name: `${cur.name} copy`,
+        layers: cur.layers.map((l) => ({ ...l, id: uid() }) as Layer),
+      }
+      const nextPages = [...list]
+      nextPages.splice(curIdx + 1, 0, copy)
+      return switchDocPage({ ...norm, pages: nextPages }, curIdx + 1)
+    })
+    notify('Duplicated page')
+  }, [commit, notify])
+
+  const deletePage = useCallback(
+    (idx: number) => {
+      if (pages.length <= 1) return notify('Design must keep at least 1 page')
+      setSelectedIds([])
+      commit((d) => {
+        const norm = ensureDocPages(d)
+        const nextPages = norm.pages!.filter((_, i) => i !== idx)
+        const nextIdx = Math.max(0, Math.min(idx, nextPages.length - 1))
+        return switchDocPage({ ...norm, pages: nextPages }, nextIdx)
+      })
+      notify('Deleted page')
+    },
+    [pages.length, commit, notify],
+  )
+
+  const handleApplyCoraPage = useCallback(
+    (page: DocPage, asNewPage: boolean, title: string) => {
+      setSelectedIds([])
+      commit((d) => {
+        const norm = ensureDocPages(d)
+        const list = [...norm.pages!]
+        const curIdx = norm.activePageIndex ?? 0
+        if (asNewPage) {
+          list.push(page)
+          return switchDocPage({ ...norm, name: d.name === 'Untitled design' ? title : d.name, pages: list }, list.length - 1)
+        }
+        list[curIdx] = { ...page, id: list[curIdx].id, name: list[curIdx].name }
+        return switchDocPage({ ...norm, name: d.name === 'Untitled design' ? title : d.name, pages: list }, curIdx)
+      })
+    },
+    [commit],
   )
 
   const handleSaveProject = useCallback(async () => {
@@ -829,11 +974,12 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
 
   /* ------------------------------------------------------------- export */
 
-  const exportAs = async (type: 'png' | 'png2x' | 'jpg' | 'json') => {
+  const exportAs = async (type: 'png' | 'png2x' | 'jpg' | 'pdf' | 'json') => {
     setExportOpen(false)
     const base = doc.name.replace(/[^\w-]+/g, '-').replace(/^-|-$/g, '') || 'design'
     if (type === 'json') {
-      const blob = new Blob([JSON.stringify({ app: 'strata', version: 2, doc })], { type: 'application/json' })
+      const payload = ensureDocPages(doc)
+      const blob = new Blob([JSON.stringify({ app: 'strata', version: 3, doc: payload })], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
       downloadURL(url, `${base}.strata.json`)
       setTimeout(() => URL.revokeObjectURL(url), 2000)
@@ -844,6 +990,37 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
     if (!stage) return
     setExporting(true)
     try {
+      if (type === 'pdf') {
+        const origIdx = activePageIndex
+        await exportPagesToPdf(base, pages, async (pageIdx) => {
+          commit((d) => switchDocPage(d, pageIdx), 'pdf-export-step')
+          const pg = pages[pageIdx]
+          await Promise.all(
+            pg.layers
+              .filter((l): l is ImageLayer => l.type === 'image')
+              .map((l) => getImage(l.src).catch(() => null)),
+          )
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 85))))
+          overlay?.visible(false)
+          const el = mainRef.current
+          const pgZoom =
+            zoomMode === 'fit' && el
+              ? Math.max(0.05, Math.min((el.clientWidth - 96) / pg.width, (el.clientHeight - 96) / pg.height, 2))
+              : zoom
+          const url = stage.toDataURL({
+            pixelRatio: Math.min(2, pg.exportScale || 1) / pgZoom,
+            mimeType: 'image/jpeg',
+            quality: 0.92,
+          })
+          overlay?.visible(true)
+          return url
+        })
+        commit((d) => switchDocPage(d, origIdx), 'pdf-export-restore')
+        stage.batchDraw()
+        notify(`Exported ${pages.length}-page PDF`)
+        return
+      }
+
       overlay?.visible(false)
       const mult = type === 'png2x' ? 2 : 1
       const target = Math.min(doc.exportScale * mult, 8000 / Math.max(doc.width, doc.height))
@@ -873,10 +1050,11 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
   }
 
   const counts = useMemo(() => {
-    const c: Record<string, number> = { text: 0, graphic: 0, logo: 0, photo: 0, shape: 0, upload: 0, icon: 0 }
+    const c: Record<string, number> = { text: 0, graphic: 0, logo: 0, photo: 0, shape: 0, upload: 0, icon: 0, video: 0 }
     for (const l of doc.layers) {
       if (l.type === 'text') c.text++
       else if (l.type === 'shape') c.shape++
+      else if (l.type === 'video') c.video++
       else c[l.kind] = (c[l.kind] ?? 0) + 1
     }
     return c
@@ -923,63 +1101,75 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
           </IconBtn>
         </div>
 
-        <div className="relative hidden md:block">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => setResizeOpen((v) => !v)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-[12px] font-medium text-zinc-700 hover:border-indigo-200 hover:bg-indigo-50/40"
+            onClick={() => setSwitchOpen(true)}
+            className="hidden h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-[12px] font-medium text-zinc-700 hover:border-violet-200 hover:bg-violet-50/40 md:inline-flex whitespace-nowrap"
+            title="Magic Switch: resize format & translate"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-500" />
-            Resize
+            <RefreshCw className="h-3.5 w-3.5 text-violet-600" />
+            Magic Switch
           </button>
-          {resizeOpen && (
-            <>
-              <div className="fixed inset-0 z-30" onClick={() => setResizeOpen(false)} />
-              <div className="absolute left-0 top-10 z-40 w-64 rounded-xl border border-zinc-200 bg-white p-3 shadow-xl">
-                <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Canvas Presets</div>
-                <div className="space-y-1">
-                  {CANVAS_PRESETS.map((pr) => (
-                    <button
-                      key={pr.label}
-                      type="button"
-                      onClick={() => resizeCanvas(pr.w, pr.h)}
-                      className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[12px] text-zinc-800 hover:bg-blue-50 hover:text-[#146ef5]"
-                    >
-                      <span>{pr.label}</span>
-                      <span className="font-mono text-[10px] text-zinc-400">
-                        {pr.w}×{pr.h}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-3 border-t border-zinc-100 pt-2.5">
-                  <div className="mb-1.5 text-[11px] font-semibold text-zinc-600">Custom (px)</div>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      value={customW}
-                      onChange={(e) => setCustomW(e.target.value)}
-                      className="h-7 w-20 rounded border border-zinc-200 px-2 font-mono text-[12px]"
-                      aria-label="Width"
-                    />
-                    <span className="text-zinc-400">×</span>
-                    <input
-                      value={customH}
-                      onChange={(e) => setCustomH(e.target.value)}
-                      className="h-7 w-20 rounded border border-zinc-200 px-2 font-mono text-[12px]"
-                      aria-label="Height"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => resizeCanvas(Number(customW) || doc.width, Number(customH) || doc.height)}
-                      className="h-7 rounded bg-zinc-900 px-2.5 text-[11px] font-medium text-white hover:bg-zinc-800"
-                    >
-                      Apply
-                    </button>
+
+          <div className="relative hidden md:block">
+            <button
+              type="button"
+              onClick={() => setResizeOpen((v) => !v)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 text-[12px] font-medium text-zinc-700 hover:border-indigo-200 hover:bg-indigo-50/40 whitespace-nowrap"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-500" />
+              Resize
+            </button>
+            {resizeOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setResizeOpen(false)} />
+                <div className="absolute left-0 top-10 z-40 w-64 rounded-xl border border-zinc-200 bg-white p-3 shadow-xl">
+                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Canvas Presets</div>
+                  <div className="space-y-1">
+                    {CANVAS_PRESETS.map((pr) => (
+                      <button
+                        key={pr.label}
+                        type="button"
+                        onClick={() => resizeCanvas(pr.w, pr.h)}
+                        className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-[12px] text-zinc-800 hover:bg-blue-50 hover:text-[#146ef5]"
+                      >
+                        <span>{pr.label}</span>
+                        <span className="font-mono text-[10px] text-zinc-400">
+                          {pr.w}×{pr.h}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-3 border-t border-zinc-100 pt-2.5">
+                    <div className="mb-1.5 text-[11px] font-semibold text-zinc-600">Custom (px)</div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        value={customW}
+                        onChange={(e) => setCustomW(e.target.value)}
+                        className="h-7 w-20 rounded border border-zinc-200 px-2 font-mono text-[12px]"
+                        aria-label="Width"
+                      />
+                      <span className="text-zinc-400">×</span>
+                      <input
+                        value={customH}
+                        onChange={(e) => setCustomH(e.target.value)}
+                        className="h-7 w-20 rounded border border-zinc-200 px-2 font-mono text-[12px]"
+                        aria-label="Height"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => resizeCanvas(Number(customW) || doc.width, Number(customH) || doc.height)}
+                        className="h-7 rounded bg-zinc-900 px-2.5 text-[11px] font-medium text-white hover:bg-zinc-800"
+                      >
+                        Apply
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </>
-          )}
+              </>
+            )}
+          </div>
         </div>
 
         <div className="ml-auto flex items-center gap-1.5">
@@ -1025,8 +1215,9 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
             {exportOpen && (
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setExportOpen(false)} />
-                <div className="absolute right-0 top-11 z-40 w-64 overflow-hidden rounded-xl border border-zinc-200 bg-white p-1.5 shadow-xl shadow-zinc-900/10">
+                <div className="absolute right-0 top-11 z-40 w-68 overflow-hidden rounded-xl border border-zinc-200 bg-white p-1.5 shadow-xl shadow-zinc-900/10">
                   {[
+                    { t: 'pdf' as const, title: `PDF Document (${pages.length} page${pages.length > 1 ? 's' : ''})`, desc: 'Print-ready multi-page PDF file' },
                     { t: 'png' as const, title: 'PNG (Standard)', desc: `Lossless · ${Math.round(doc.width * doc.exportScale)} px wide` },
                     { t: 'png2x' as const, title: 'PNG (2× Ultra Crisp)', desc: `Retina print · up to ${Math.min(8000, Math.round(doc.width * doc.exportScale * 2))} px` },
                     { t: 'jpg' as const, title: 'JPG (95% Quality)', desc: 'Compact shareable image' },
@@ -1034,7 +1225,13 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
                   ].map((o) => (
                     <button key={o.t} type="button" onClick={() => exportAs(o.t)} className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-zinc-50">
                       <span className="flex h-8 w-8 items-center justify-center rounded-md bg-zinc-100 text-zinc-600">
-                        {o.t === 'json' ? <FileJson className="h-4 w-4 text-amber-600" /> : <ImageIcon className="h-4 w-4 text-[#146ef5]" />}
+                        {o.t === 'json' ? (
+                          <FileJson className="h-4 w-4 text-amber-600" />
+                        ) : o.t === 'pdf' ? (
+                          <FileText className="h-4 w-4 text-rose-600" />
+                        ) : (
+                          <ImageIcon className="h-4 w-4 text-[#146ef5]" />
+                        )}
                       </span>
                       <span>
                         <span className="block text-[12px] font-semibold text-zinc-900">{o.title}</span>
@@ -1090,6 +1287,8 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               onCommit={commit}
               onAddLayer={addLayer}
               onRescan={handleRescan}
+              onOpenSwitch={() => setSwitchOpen(true)}
+              onApplyGeneratedPage={handleApplyCoraPage}
               notify={notify}
             />
           )}
@@ -1103,7 +1302,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
                     key={t.id}
                     type="button"
                     onClick={async () => {
-                      const nextDoc = await t.buildDoc()
+                      const nextDoc = ensureDocPages(await t.buildDoc())
                       commit(() => nextDoc)
                       setSelectedIds([])
                       setZoomMode('fit')
@@ -1155,7 +1354,7 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               )}
             </div>
           )}
-          {tab === 'elements' && <ElementsPanel doc={doc} onAdd={addLayer} onUpdateBg={updateBg} notify={notify} />}
+          {tab === 'elements' && <ElementsPanel doc={doc} onAdd={addLayer} onCommit={commit} onUpdateBg={updateBg} notify={notify} />}
           {tab === 'text' && <AddPanel doc={doc} mode="text" onAdd={addLayer} onCommit={commit} notify={notify} />}
           {tab === 'uploads' && <AddPanel doc={doc} mode="uploads" onAdd={addLayer} notify={notify} />}
           {tab === 'layers' && (
@@ -1200,7 +1399,10 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
             onUpscale={handleUpscale}
             onSmartCrop={handleSmartCrop}
             onReextract={reextractLayer}
-            onRefine={() => selected && openRefine(selected.id)}
+            onGrabPhoto={handleGrabPhoto}
+            onOpenBrushTool={(tool) => selected && openRefine(selected.id, tool)}
+            onOpenExpand={() => selected?.type === 'image' && setExpandId(selected.id)}
+            onRefine={() => selected && openRefine(selected.id, 'erase')}
           />
 
           <main
@@ -1237,6 +1439,57 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
               </div>
             )}
           </main>
+
+          {/* Multi-page Strip for Presentations, Brochures & Multi-page PDFs */}
+          <div className="flex h-10 shrink-0 items-center gap-1.5 overflow-x-auto border-t border-zinc-200 bg-zinc-50/90 px-3">
+            <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Pages</span>
+            <div className="flex items-center gap-1">
+              {pages.map((pg, idx) => {
+                const active = idx === activePageIndex
+                return (
+                  <div
+                    key={pg.id}
+                    className={`group flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors ${
+                      active
+                        ? 'border-[#146ef5] bg-blue-50 text-[#146ef5]'
+                        : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300'
+                    }`}
+                  >
+                    <button type="button" onClick={() => selectPage(idx)} className="whitespace-nowrap">
+                      {idx + 1}. {pg.name}
+                    </button>
+                    {pages.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => deletePage(idx)}
+                        title="Delete page"
+                        className="rounded p-0.5 text-zinc-400 opacity-70 hover:bg-red-50 hover:text-red-600 hover:opacity-100"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={addBlankPage}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-dashed border-zinc-300 bg-white px-2 text-[11px] font-medium text-zinc-700 hover:border-[#146ef5] hover:text-[#146ef5] whitespace-nowrap"
+            >
+              <Plus className="h-3 w-3" />
+              Add page
+            </button>
+            <button
+              type="button"
+              onClick={duplicateActivePage}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 text-[11px] font-medium text-zinc-600 hover:bg-zinc-100 whitespace-nowrap"
+              title="Duplicate current page"
+            >
+              <CopyPlus className="h-3 w-3" />
+              Duplicate
+            </button>
+          </div>
 
           <footer className="flex h-9 shrink-0 items-center justify-between border-t border-zinc-200 bg-white px-4 text-[11px] text-zinc-500">
             <div className="flex items-center gap-2.5">
@@ -1349,8 +1602,86 @@ export default function Editor({ initial, onExit }: { initial: Doc; onExit: () =
         )}
       </div>
 
-      {refineLayer && refineLayer.type !== 'shape' && (
-        <MaskEditor layer={refineLayer} originalSrc={doc.background.originalSrc} onApply={applyRefine} onClose={() => setRefineId(null)} />
+      {refineLayer && (refineLayer.type === 'image' || refineLayer.type === 'text') && (
+        <MaskEditor
+          layer={refineLayer}
+          originalSrc={doc.background.originalSrc}
+          initialTool={refineTool}
+          onApply={applyRefine}
+          onClose={() => setRefineId(null)}
+        />
+      )}
+
+      {expandLayer && (
+        <MagicExpandModal
+          layer={expandLayer}
+          onApply={({ src, dx, dy, width, height }) => {
+            updateLayer(expandLayer.id, (cur) =>
+              cur.type === 'image'
+                ? {
+                    ...cur,
+                    src,
+                    pristineSrc: src,
+                    x: cur.x + dx,
+                    y: cur.y + dy,
+                    width,
+                    height,
+                    crop: undefined,
+                  }
+                : cur,
+            )
+            setExpandId(null)
+            notify('Extended photo boundaries cleanly')
+          }}
+          onClose={() => setExpandId(null)}
+        />
+      )}
+
+      {switchOpen && (
+        <MagicSwitchModal
+          doc={doc}
+          onApply={(next, duplicateAsPage) => {
+            setSwitchOpen(false)
+            setSelectedIds([])
+            if (duplicateAsPage) {
+              commit((d) => {
+                const norm = ensureDocPages(d)
+                const list = [...norm.pages!]
+                const pageCopy: DocPage = {
+                  id: uid(),
+                  name: `${next.width}×${next.height}`,
+                  width: next.width,
+                  height: next.height,
+                  exportScale: next.exportScale,
+                  layers: next.layers,
+                  background: next.background,
+                }
+                list.push(pageCopy)
+                return switchDocPage({ ...norm, pages: list }, list.length - 1)
+              })
+              notify(`Added ${next.width}×${next.height} adaptation as new page`)
+            } else {
+              commit((d) => {
+                const norm = ensureDocPages(d)
+                const curIdx = norm.activePageIndex ?? 0
+                const list = [...norm.pages!]
+                list[curIdx] = {
+                  ...list[curIdx],
+                  width: next.width,
+                  height: next.height,
+                  exportScale: next.exportScale,
+                  layers: next.layers,
+                  background: next.background,
+                }
+                return switchDocPage({ ...norm, pages: list }, curIdx)
+              })
+              setZoomMode('fit')
+              notify(`Switched design to ${next.width}×${next.height}`)
+            }
+          }}
+          onClose={() => setSwitchOpen(false)}
+          notify={notify}
+        />
       )}
 
       {toast && (
@@ -1382,6 +1713,7 @@ function DocSummary({
     ['Icons & stickers', counts.icon],
     ['Photos', counts.photo],
     ['Uploads', counts.upload],
+    ['Motion & video clips', counts.video],
   ].filter(([, n]) => (n as number) > 0)
   return (
     <div className="p-4">

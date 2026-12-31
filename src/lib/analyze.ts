@@ -823,6 +823,15 @@ export function blankDoc(width = 1080, height = 1350, name = 'Untitled design'):
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, width, height)
   const url = c.toDataURL('image/png')
+  const bg = {
+    mode: 'color' as const,
+    color: '#ffffff',
+    gradient: { from: '#6d28d9', to: '#db2777', angle: 135 },
+    image: null,
+    cleanSrc: url,
+    originalSrc: url,
+  }
+  const pageId = uid()
   return {
     id: uid(),
     updatedAt: Date.now(),
@@ -831,13 +840,94 @@ export function blankDoc(width = 1080, height = 1350, name = 'Untitled design'):
     exportScale: 1,
     name,
     layers: [],
-    background: {
-      mode: 'color',
-      color: '#ffffff',
-      gradient: { from: '#6d28d9', to: '#db2777', angle: 135 },
-      image: null,
-      cleanSrc: url,
-      originalSrc: url,
-    },
+    background: bg,
+    activePageIndex: 0,
+    pages: [{ id: pageId, name: 'Page 1', width, height, exportScale: 1, layers: [], background: bg }],
   }
 }
+
+/**
+ * Opens an uploaded image directly on a matching canvas without forcing layer separation.
+ * Users can later use Magic Grab, Grab Text, Background Remover, or Re-analyze anytime.
+ */
+export async function directPhotoDoc(src: string, name = 'Photo Design'): Promise<Doc> {
+  const img = await loadImage(src)
+  const k = Math.min(1, WORK_MAX / Math.max(img.naturalWidth, img.naturalHeight))
+  const W = Math.max(100, Math.round(img.naturalWidth * k))
+  const H = Math.max(100, Math.round(img.naturalHeight * k))
+  const work = drawableToRaster(img, W, H)
+  const workCanvas = rasterToCanvas(work)
+  const workUrl = workCanvas.toDataURL('image/png')
+  const photoLayer: ImageLayer = {
+    id: uid(),
+    type: 'image',
+    kind: 'photo',
+    name: name.slice(0, 32) || 'Photo',
+    src: workUrl,
+    pristineSrc: workUrl,
+    x: 0,
+    y: 0,
+    width: W,
+    height: H,
+    rotation: 0,
+    opacity: 1,
+    visible: true,
+    locked: false,
+    flipX: false,
+    adjust: { ...DEFAULT_ADJUST },
+  }
+  const bg = {
+    mode: 'color' as const,
+    color: '#ffffff',
+    gradient: { from: '#146ef5', to: '#0ea5e9', angle: 135 },
+    image: null,
+    cleanSrc: workUrl,
+    originalSrc: workUrl,
+  }
+  const pageId = uid()
+  return {
+    id: uid(),
+    updatedAt: Date.now(),
+    width: W,
+    height: H,
+    exportScale: 1 / k,
+    name,
+    layers: [photoLayer],
+    background: bg,
+    activePageIndex: 0,
+    pages: [{ id: pageId, name: 'Page 1', width: W, height: H, exportScale: 1 / k, layers: [photoLayer], background: bg }],
+  }
+}
+
+/**
+ * Magic Grab & Grab Text: extracts subject cutouts or editable text blocks from any flat image layer.
+ */
+export async function grabFromPhoto(
+  layer: ImageLayer,
+  mode: 'subject' | 'text',
+): Promise<{ layers: Layer[]; updatedBackgroundSrc?: string }> {
+  const analyzed = await analyzeImage(layer.src, layer.name, () => {})
+  const sx = layer.width / Math.max(1, analyzed.width)
+  const sy = layer.height / Math.max(1, analyzed.height)
+  const mapped: Layer[] = analyzed.layers
+    .filter((l) => (mode === 'text' ? l.type === 'text' : l.type === 'image'))
+    .map((l) => {
+      const base = {
+        ...l,
+        id: uid(),
+        x: layer.x + l.x * sx,
+        y: layer.y + l.y * sy,
+        width: Math.max(12, l.width * sx),
+        height: Math.max(12, l.height * sy),
+      }
+      if (base.type === 'text') {
+        return { ...base, fontSize: Math.max(8, Math.round(base.fontSize * sy * 10) / 10) }
+      }
+      return base
+    })
+  return {
+    layers: mapped,
+    updatedBackgroundSrc: analyzed.background.cleanSrc,
+  }
+}
+

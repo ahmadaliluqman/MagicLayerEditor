@@ -48,6 +48,18 @@ export type ImageAdjust = {
 
 export type Crop = { t: number; r: number; b: number; l: number }
 
+export type FrameMask =
+  | 'none'
+  | 'circle'
+  | 'rounded'
+  | 'arch'
+  | 'polaroid'
+  | 'star'
+  | 'hexagon'
+  | 'diamond'
+  | 'heart'
+  | 'pill'
+
 export type ImageLayer = LayerBase & {
   type: 'image'
   kind: 'graphic' | 'logo' | 'photo' | 'icon' | 'shape' | 'upload'
@@ -57,6 +69,8 @@ export type ImageLayer = LayerBase & {
   flipX: boolean
   flipY?: boolean
   cornerRadius?: number
+  frame?: FrameMask
+  isPlaceholder?: boolean
   crop?: Crop
   adjust: ImageAdjust
 }
@@ -117,7 +131,36 @@ export type ShapeLayer = LayerBase & {
   cornerRadius: number
 }
 
-export type Layer = ImageLayer | TextLayer | ShapeLayer
+export type MotionSceneItem = {
+  kind: 'circle' | 'rect' | 'star' | 'wave' | 'text'
+  x: number
+  y: number
+  size: number
+  color: string
+  text?: string
+  anim: 'float' | 'pulse' | 'orbit' | 'slide'
+  speed: number
+}
+
+export type MotionSceneSpec = {
+  title: string
+  bgFrom: string
+  bgTo: string
+  durationSec: number
+  items: MotionSceneItem[]
+}
+
+export type VideoLayer = LayerBase & {
+  type: 'video'
+  src?: string
+  posterSrc: string
+  motionSpec?: MotionSceneSpec
+  playing?: boolean
+  loop?: boolean
+  muted?: boolean
+}
+
+export type Layer = ImageLayer | TextLayer | ShapeLayer | VideoLayer
 
 export type Background = {
   mode: 'clean' | 'original' | 'color' | 'gradient' | 'image' | 'transparent'
@@ -134,6 +177,16 @@ export type FontPairing = {
   mood: string
 }
 
+export type DocPage = {
+  id: string
+  name: string
+  width: number
+  height: number
+  exportScale: number
+  layers: Layer[]
+  background: Background
+}
+
 export type Doc = {
   id?: string
   updatedAt?: number
@@ -144,6 +197,8 @@ export type Doc = {
   name: string
   layers: Layer[]
   background: Background
+  pages?: DocPage[]
+  activePageIndex?: number
   aiInsights?: {
     aiUsed: boolean
     aiError?: string
@@ -167,3 +222,54 @@ export const DEFAULT_SHADOW: Shadow = { enabled: false, color: '#000000', blur: 
 export const uid = () => Math.random().toString(36).slice(2, 10)
 
 export const displayText = (l: TextLayer) => (l.uppercase ? l.text.toUpperCase() : l.text)
+
+export function ensureDocPages(doc: Doc): Doc {
+  const existingPages = doc.pages && doc.pages.length > 0 ? doc.pages : null
+  const idx = Math.max(0, Math.min((existingPages?.length ?? 1) - 1, doc.activePageIndex ?? 0))
+  if (!existingPages) {
+    return {
+      ...doc,
+      activePageIndex: 0,
+      pages: [
+        {
+          id: uid(),
+          name: 'Page 1',
+          width: doc.width,
+          height: doc.height,
+          exportScale: doc.exportScale,
+          layers: doc.layers,
+          background: doc.background,
+        },
+      ],
+    }
+  }
+  const pages = existingPages.map((pg, i) =>
+    i === idx
+      ? {
+          ...pg,
+          width: doc.width,
+          height: doc.height,
+          exportScale: doc.exportScale,
+          layers: doc.layers,
+          background: doc.background,
+        }
+      : pg,
+  )
+  return { ...doc, pages, activePageIndex: idx }
+}
+
+export function switchDocPage(doc: Doc, nextIndex: number): Doc {
+  const normalized = ensureDocPages(doc)
+  const pages = normalized.pages!
+  const targetIdx = Math.max(0, Math.min(pages.length - 1, nextIndex))
+  const target = pages[targetIdx]
+  return {
+    ...normalized,
+    activePageIndex: targetIdx,
+    width: target.width,
+    height: target.height,
+    exportScale: target.exportScale,
+    layers: target.layers,
+    background: target.background,
+  }
+}

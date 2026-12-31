@@ -6,6 +6,7 @@ export type SavedProjectMeta = {
   width: number
   height: number
   layerCount: number
+  pageCount?: number
   updatedAt: number
   thumbnail: string
 }
@@ -72,6 +73,7 @@ export async function saveProject(doc: Doc, thumbnail: string): Promise<SavedPro
     width: Math.round(doc.width * doc.exportScale),
     height: Math.round(doc.height * doc.exportScale),
     layerCount: doc.layers.length,
+    pageCount: doc.pages?.length ?? 1,
     updatedAt: now,
     thumbnail,
     doc: normalizedDoc,

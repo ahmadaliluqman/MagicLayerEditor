@@ -60,6 +60,7 @@ type Props = {
 const KIND_LABEL: Record<string, string> = {
   text: 'Text',
   shape: 'Shape',
+  video: 'Motion Clip',
   graphic: 'Graphic',
   logo: 'Logo',
   photo: 'Photo',
@@ -113,6 +114,16 @@ export default function Inspector(p: Props) {
       {layer.type === 'text' && <TextControls {...p} layer={layer} />}
       {layer.type === 'image' && <ImageControls {...p} layer={layer} />}
       {layer.type === 'shape' && <ShapeControls {...p} layer={layer} />}
+      {layer.type === 'video' && (
+        <Section title="Motion Clip">
+          <Toggle
+            label="Play animation"
+            checked={layer.playing !== false}
+            onChange={(v) => p.update((l) => (l.type === 'video' ? { ...l, playing: v } : l))}
+          />
+          <p className="text-[11px] leading-snug text-zinc-500">Loops smoothly on canvas and exports as crisp still frame in PNG/PDF.</p>
+        </Section>
+      )}
 
       <EffectsControls {...p} />
 
@@ -658,6 +669,27 @@ function ImageControls({ layer, update, palette, notify, onRefine, onReextract }
           max={Math.round(Math.min(layer.width, layer.height) / 2)}
           onChange={(v) => update((l) => (l.type === 'image' ? { ...l, cornerRadius: v } : l), 'radius')}
         />
+        <div>
+          <Label>Photo Frame Mask</Label>
+          <div className="mt-1.5">
+            <Select
+              label="Frame mask"
+              value={layer.frame ?? 'none'}
+              onChange={(v) => update((l) => (l.type === 'image' ? { ...l, frame: v as ImageLayer['frame'] } : l))}
+              options={[
+                { value: 'none', label: 'None (Rectangle)' },
+                { value: 'circle', label: 'Circle' },
+                { value: 'rounded', label: 'Rounded Card' },
+                { value: 'arch', label: 'Editorial Arch' },
+                { value: 'polaroid', label: 'Polaroid Frame' },
+                { value: 'hexagon', label: 'Hexagon' },
+                { value: 'diamond', label: 'Diamond' },
+                { value: 'star', label: 'Star' },
+                { value: 'heart', label: 'Heart' },
+              ]}
+            />
+          </div>
+        </div>
       </Section>
     </>
   )

@@ -1,0 +1,100 @@
+{
+  "entities": {
+    "CatalogElement": {
+      "title": "CatalogElement",
+      "description": "Shared vector element, frame, grid, sticker, or gradient asset available in Strata studio.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": {
+          "type": "string",
+          "enum": ["Shapes", "Icons", "Arrows", "Frames", "Stickers", "Decorative", "Gradients", "Grids"]
+        },
+        "kind": { "type": "string", "enum": ["svg", "gradient", "frame", "grid"] },
+        "tags": { "type": "array", "description": "Up to 10 lowercase search keywords" },
+        "svg": { "type": "string", "maxLength": 15000 },
+        "gradientFrom": { "type": "string", "maxLength": 24 },
+        "gradientTo": { "type": "string", "maxLength": 24 },
+        "gradientAngle": { "type": "number" },
+        "frameShape": { "type": "string", "maxLength": 40 },
+        "published": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "kind", "tags", "published", "ownerId", "createdAt", "updatedAt"]
+    },
+    "CatalogTemplate": {
+      "title": "CatalogTemplate",
+      "description": "Shared multi-layer design starter template stored in the Strata studio catalog.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": ["Poster", "Social", "Product", "Urdu & RTL", "Presentation", "Flyer"]
+        },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "bgColor": { "type": "string", "maxLength": 24 },
+        "bgGradientFrom": { "type": "string", "maxLength": 24 },
+        "bgGradientTo": { "type": "string", "maxLength": 24 },
+        "accentColor": { "type": "string", "maxLength": 24 },
+        "headline": { "type": "string", "maxLength": 160 },
+        "subheadline": { "type": "string", "maxLength": 240 },
+        "rtl": { "type": "boolean" },
+        "layers": { "type": "array", "description": "Native list of up to 24 compact layer spec maps" },
+        "tags": { "type": "array", "description": "Up to 10 lowercase search tags" },
+        "published": { "type": "boolean" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "width",
+        "height",
+        "bgColor",
+        "accentColor",
+        "headline",
+        "subheadline",
+        "rtl",
+        "layers",
+        "tags",
+        "published",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Catalog administrator record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/catalog_elements/{elementId}": {
+      "schema": { "$ref": "#/entities/CatalogElement" },
+      "description": "Paginated shared design elements, shapes, frames, grids, stickers, and gradients."
+    },
+    "/catalog_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/CatalogTemplate" },
+      "description": "Paginated shared starter design templates. User projects are never stored in Firestore."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Trusted administrator lookup table for catalog management."
+    }
+  }
+}

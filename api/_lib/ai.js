@@ -547,3 +547,374 @@ export async function handleGenerateElement(payload) {
     return formatGeminiError(err, 'Vector generation failed.')
   }
 }
+
+export async function handleMagicWrite(payload) {
+  const ai = getAiClient()
+  if (!ai) {
+    return { status: 503, body: { error: 'Copywriting assistant is currently offline.', code: 'NO_API_KEY' } }
+  }
+
+  const { topic, format, tone, language, currentText, action } = payload || {}
+  if (!topic && !currentText) {
+    return { status: 400, body: { error: 'Provide a topic or select text to rewrite.' } }
+  }
+
+  try {
+    const prompt = [
+      action === 'rewrite' && currentText
+        ? `Rewrite this existing copy: "${currentText}".`
+        : `Write fresh graphic design copy for topic: "${topic}".`,
+      `Format: ${format || 'Poster headline & subheadline'}.`,
+      `Tone: ${tone || 'Modern & confident'}.`,
+      `Language: ${language || 'English'}. If Urdu or Arabic, return authentic natural script (dir="rtl").`,
+      'Return 4 distinct options (headline + supporting line + short CTA/caption).',
+    ].join('\n')
+
+    const interaction = await runWithRetry(() =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              dir: { type: 'string', enum: ['ltr', 'rtl'] },
+              options: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    label: { type: 'string' },
+                    headline: { type: 'string' },
+                    body: { type: 'string' },
+                    caption: { type: 'string' },
+                  },
+                  required: ['label', 'headline', 'body', 'caption'],
+                },
+              },
+            },
+            required: ['dir', 'options'],
+          },
+        },
+      }),
+    )
+
+    const parsed = safeJsonParse(extractInteractionText(interaction), { dir: 'ltr', options: [] })
+    return { status: 200, body: parsed }
+  } catch (err) {
+    console.error('Magic Write error:', err)
+    return formatGeminiError(err, 'Copy generation failed.')
+  }
+}
+
+export async function handleMagicSwitch(payload) {
+  const ai = getAiClient()
+  if (!ai) {
+    return { status: 503, body: { error: 'Magic Switch service is offline.', code: 'NO_API_KEY' } }
+  }
+
+  const { width, height, targetWidth, targetHeight, targetLanguage, layers } = payload || {}
+  if (!targetWidth || !targetHeight || !Array.isArray(layers)) {
+    return { status: 400, body: { error: 'Target dimensions and layers are required.' } }
+  }
+
+  try {
+    const prompt = [
+      `Reflow and adapt this design from ${width}x${height}px to ${targetWidth}x${targetHeight}px.`,
+      targetLanguage && targetLanguage !== 'keep'
+        ? `ALSO translate every text layer cleanly into ${targetLanguage} (use dir="rtl" for Urdu, Arabic, Persian, Hebrew; dir="ltr" otherwise).`
+        : 'Keep text content in its current language.',
+      `Layers:\n${JSON.stringify(layers.slice(0, 28))}`,
+      'Maintain balanced hierarchy, generous margins (>=5% padding), and zero overlap.',
+    ].join('\n')
+
+    const interaction = await runWithRetry(() =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              summary: { type: 'string' },
+              updates: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    x: { type: 'number' },
+                    y: { type: 'number' },
+                    width: { type: 'number' },
+                    height: { type: 'number' },
+                    fontSize: { type: 'number' },
+                    text: { type: 'string' },
+                    dir: { type: 'string', enum: ['ltr', 'rtl'] },
+                  },
+                  required: ['id', 'x', 'y', 'width', 'height'],
+                },
+              },
+            },
+            required: ['summary', 'updates'],
+          },
+        },
+      }),
+    )
+    const parsed = safeJsonParse(extractInteractionText(interaction), { summary: 'Adapted layout', updates: [] })
+    return { status: 200, body: parsed }
+  } catch (err) {
+    console.error('Magic Switch error:', err)
+    return formatGeminiError(err, 'Format switch failed.')
+  }
+}
+
+export async function handleMagicDesign(payload) {
+  const ai = getAiClient()
+  if (!ai) {
+    return { status: 503, body: { error: 'Cora Design Assistant is offline.', code: 'NO_API_KEY' } }
+  }
+
+  const { prompt, width, height, image } = payload || {}
+  if (!prompt || typeof prompt !== 'string') {
+    return { status: 400, body: { error: 'Describe the design you want Cora to create.' } }
+  }
+
+  const W = Number(width) || 1080
+  const H = Number(height) || 1350
+  const parsedImg = typeof image === 'string' ? parseDataUrl(image) : null
+
+  try {
+    const instr = [
+      `You are Cora, Strata's graphic design architect. Create a complete editable multi-layer poster/card/slide blueprint (${W}x${H}px) for: "${prompt}".`,
+      parsedImg ? 'The user attached a photo — reserve an imageFrame layer for it (and coordinate palette colors with the photo).' : '',
+      'Include decorative vector shapes (cards, pills, badges, lines), crisp typography hierarchy (headline, kicker, subheading, CTA/footer), and balanced contrast.',
+      'If the prompt is in Urdu or requests Urdu/Arabic text, include authentic Urdu text with dir="rtl" and fontStyle="urdu".',
+    ]
+      .filter(Boolean)
+      .join('\n')
+
+    const input = parsedImg
+      ? [
+          { type: 'image', mime_type: parsedImg.mimeType, data: parsedImg.data },
+          { type: 'text', text: instr },
+        ]
+      : instr
+
+    const interaction = await runWithRetry(() =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        input,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              reply: { type: 'string' },
+              designName: { type: 'string' },
+              background: {
+                type: 'object',
+                properties: {
+                  mode: { type: 'string', enum: ['color', 'gradient'] },
+                  from: { type: 'string' },
+                  to: { type: 'string' },
+                  angle: { type: 'number' },
+                },
+                required: ['mode', 'from', 'to', 'angle'],
+              },
+              layers: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    type: { type: 'string', enum: ['shape', 'text', 'imageFrame'] },
+                    name: { type: 'string' },
+                    xPct: { type: 'number' },
+                    yPct: { type: 'number' },
+                    wPct: { type: 'number' },
+                    hPct: { type: 'number' },
+                    shape: { type: 'string', enum: ['rect', 'ellipse', 'pill', 'badge', 'star', 'line'] },
+                    fill: { type: 'string' },
+                    opacity: { type: 'number' },
+                    cornerRadius: { type: 'number' },
+                    text: { type: 'string' },
+                    fontStyle: { type: 'string', enum: ['sans', 'serif', 'display', 'urdu', 'arabic'] },
+                    fontWeight: { type: 'integer' },
+                    fontSizePct: { type: 'number' },
+                    align: { type: 'string', enum: ['left', 'center', 'right'] },
+                    dir: { type: 'string', enum: ['ltr', 'rtl'] },
+                    frame: { type: 'string', enum: ['rounded', 'circle', 'arch', 'polaroid'] },
+                  },
+                  required: ['type', 'name', 'xPct', 'yPct', 'wPct', 'hPct'],
+                },
+              },
+            },
+            required: ['reply', 'designName', 'background', 'layers'],
+          },
+        },
+      }),
+    )
+
+    const parsed = safeJsonParse(extractInteractionText(interaction), null)
+    if (!parsed) return { status: 502, body: { error: 'Cora returned an invalid layout response.' } }
+    return { status: 200, body: { ...parsed, width: W, height: H } }
+  } catch (err) {
+    console.error('Magic Design / Cora error:', err)
+    return formatGeminiError(err, 'Design generation failed.')
+  }
+}
+
+export async function handleMagicMedia(payload) {
+  const ai = getAiClient()
+  if (!ai) {
+    return { status: 503, body: { error: 'Magic Media studio is offline.', code: 'NO_API_KEY' } }
+  }
+
+  const { prompt, kind, palette } = payload || {}
+  if (!prompt || typeof prompt !== 'string') {
+    return { status: 400, body: { error: 'Describe what you want to generate.' } }
+  }
+
+  try {
+    if (kind === 'motion') {
+      const interaction = await runWithRetry(() =>
+        ai.interactions.create({
+          model: 'gemini-helium',
+          input: `Choreograph a 4-second animated motion-graphic scene for: "${prompt}". Choose complementary dark or vibrant gradient colors (bgFrom, bgTo) and 5-8 animated visual items (circles, rects, stars, waves, optional short bold title text) positioned in 0..100 percentages.`,
+          generation_config: { thinking_level: 'low' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                bgFrom: { type: 'string' },
+                bgTo: { type: 'string' },
+                durationSec: { type: 'number' },
+                items: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      kind: { type: 'string', enum: ['circle', 'rect', 'star', 'wave', 'text'] },
+                      x: { type: 'number' },
+                      y: { type: 'number' },
+                      size: { type: 'number' },
+                      color: { type: 'string' },
+                      text: { type: 'string' },
+                      anim: { type: 'string', enum: ['float', 'pulse', 'orbit', 'slide'] },
+                      speed: { type: 'number' },
+                    },
+                    required: ['kind', 'x', 'y', 'size', 'color', 'anim', 'speed'],
+                  },
+                },
+              },
+              required: ['title', 'bgFrom', 'bgTo', 'durationSec', 'items'],
+            },
+          },
+        }),
+      )
+      const spec = safeJsonParse(extractInteractionText(interaction), null)
+      if (!spec || !Array.isArray(spec.items)) return { status: 502, body: { error: 'Could not compose motion clip.' } }
+      return { status: 200, body: { kind: 'motion', spec } }
+    }
+
+    const paletteHint = Array.isArray(palette) && palette.length ? `Use colors harmonious with ${palette.join(', ')}.` : ''
+    const stickerNote =
+      kind === 'sticker'
+        ? 'Wrap artwork with a crisp thick white die-cut sticker outline on a transparent background.'
+        : 'Create rich layered flat/gradient editorial vector illustration artwork with transparent background.'
+
+    const interaction = await runWithRetry(() =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        input: `Design a detailed, high-craft studio SVG graphic (viewBox="0 0 512 512", width="512", height="512") for: "${prompt}". ${stickerNote} ${paletteHint} Return JSON with title and clean SVG (NO scripts, NO external URLs).`,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              svg: { type: 'string' },
+            },
+            required: ['title', 'svg'],
+          },
+        },
+      }),
+    )
+    const parsed = safeJsonParse(extractInteractionText(interaction), {})
+    const cleanSvg = sanitizeSvg(parsed.svg ?? '')
+    if (!cleanSvg) return { status: 502, body: { error: 'Could not generate artwork.' } }
+    return { status: 200, body: { kind: kind || 'illustration', title: parsed.title || prompt.slice(0, 28), svg: cleanSvg } }
+  } catch (err) {
+    console.error('Magic Media error:', err)
+    return formatGeminiError(err, 'Media generation failed.')
+  }
+}
+
+export async function handleMagicEdit(payload) {
+  const ai = getAiClient()
+  if (!ai) {
+    return { status: 503, body: { error: 'Magic Edit assistant is offline.', code: 'NO_API_KEY' } }
+  }
+
+  const { prompt, image, regionBox } = payload || {}
+  if (!prompt || typeof prompt !== 'string') {
+    return { status: 400, body: { error: 'Describe what object or detail to add or replace.' } }
+  }
+
+  const parsedImg = typeof image === 'string' ? parseDataUrl(image) : null
+  try {
+    const textInstr = `The user brushed a region (${JSON.stringify(regionBox || {})}) on a photo and wants to add/replace it with: "${prompt}". Generate a crisp, color-matched SVG element (viewBox="0 0 400 400", width="400", height="400") that integrates naturally with the lighting and palette of the image.`
+    const input = parsedImg
+      ? [
+          { type: 'image', mime_type: parsedImg.mimeType, data: parsedImg.data },
+          { type: 'text', text: textInstr },
+        ]
+      : textInstr
+
+    const interaction = await runWithRetry(() =>
+      ai.interactions.create({
+        model: 'gemini-helium',
+        input,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              svg: { type: 'string' },
+            },
+            required: ['title', 'svg'],
+          },
+        },
+      }),
+    )
+    const parsed = safeJsonParse(extractInteractionText(interaction), {})
+    const cleanSvg = sanitizeSvg(parsed.svg ?? '')
+    if (!cleanSvg) return { status: 502, body: { error: 'Could not generate edit graphic.' } }
+    return { status: 200, body: { title: parsed.title || prompt.slice(0, 24), svg: cleanSvg } }
+  } catch (err) {
+    console.error('Magic Edit error:', err)
+    return formatGeminiError(err, 'Magic Edit failed.')
+  }
+}
+

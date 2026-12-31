@@ -1,0 +1,153 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'ahmadaliblockburewala38@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidTags(tags) {
+      return tags is list &&
+        tags.size() <= 10 &&
+        (tags.size() == 0 || (tags[0] is string && tags[0].size() <= 40));
+    }
+
+    function isValidCatalogElement(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'kind', 'tags', 'published', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'category', 'kind', 'tags', 'svg',
+          'gradientFrom', 'gradientTo', 'gradientAngle', 'frameShape',
+          'published', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.category in ['Shapes', 'Icons', 'Arrows', 'Frames', 'Stickers', 'Decorative', 'Gradients', 'Grids'] &&
+        data.kind in ['svg', 'gradient', 'frame', 'grid'] &&
+        isValidTags(data.tags) &&
+        (!('svg' in data) || (data.svg is string && data.svg.size() <= 15000)) &&
+        (!('gradientFrom' in data) || (data.gradientFrom is string && data.gradientFrom.size() <= 24)) &&
+        (!('gradientTo' in data) || (data.gradientTo is string && data.gradientTo.size() <= 24)) &&
+        (!('gradientAngle' in data) || (data.gradientAngle is number && data.gradientAngle >= 0 && data.gradientAngle <= 360)) &&
+        (!('frameShape' in data) || (data.frameShape is string && data.frameShape.size() <= 40)) &&
+        data.published is bool &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCatalogTemplate(data) {
+      return data.keys().hasAll([
+        'id', 'title', 'category', 'width', 'height', 'bgColor',
+        'accentColor', 'headline', 'subheadline', 'rtl', 'layers',
+        'tags', 'published', 'ownerId', 'createdAt', 'updatedAt'
+      ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'category', 'width', 'height', 'bgColor',
+          'bgGradientFrom', 'bgGradientTo', 'accentColor', 'headline',
+          'subheadline', 'rtl', 'layers', 'tags', 'published',
+          'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.category in ['Poster', 'Social', 'Product', 'Urdu & RTL', 'Presentation', 'Flyer'] &&
+        data.width is number && data.width >= 100 && data.width <= 6000 &&
+        data.height is number && data.height >= 100 && data.height <= 6000 &&
+        data.bgColor is string && data.bgColor.size() <= 24 &&
+        (!('bgGradientFrom' in data) || (data.bgGradientFrom is string && data.bgGradientFrom.size() <= 24)) &&
+        (!('bgGradientTo' in data) || (data.bgGradientTo is string && data.bgGradientTo.size() <= 24)) &&
+        data.accentColor is string && data.accentColor.size() <= 24 &&
+        data.headline is string && data.headline.size() >= 1 && data.headline.size() <= 160 &&
+        data.subheadline is string && data.subheadline.size() <= 240 &&
+        data.rtl is bool &&
+        data.layers is list && data.layers.size() <= 24 &&
+        (data.layers.size() == 0 || data.layers[0] is map) &&
+        isValidTags(data.tags) &&
+        data.published is bool &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.ownerId == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /catalog_elements/{elementId} {
+      allow get: if isValidId(elementId) && (existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(elementId) &&
+        isValidCatalogElement(incoming()) &&
+        incoming().id == elementId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(elementId) &&
+        isValidCatalogElement(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'kind', 'tags', 'svg',
+          'gradientFrom', 'gradientTo', 'gradientAngle', 'frameShape',
+          'published', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(elementId);
+    }
+
+    match /catalog_templates/{templateId} {
+      allow get: if isValidId(templateId) && (existing().published == true || isAdmin());
+      allow list: if resource.data.published == true || isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(templateId) &&
+        isValidCatalogTemplate(incoming()) &&
+        incoming().id == templateId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(templateId) &&
+        isValidCatalogTemplate(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'width', 'height', 'bgColor',
+          'bgGradientFrom', 'bgGradientTo', 'accentColor', 'headline',
+          'subheadline', 'rtl', 'layers', 'tags', 'published', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(templateId);
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+  }
+}

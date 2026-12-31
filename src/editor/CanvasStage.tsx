@@ -1,8 +1,9 @@
 import type Konva from 'konva'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { Image as KImage, Layer as KLayer, Line, Rect, Shape, Stage, Text as KText, Transformer } from 'react-konva'
+import { Group, Image as KImage, Layer as KLayer, Line, Rect, Shape, Stage, Text as KText, Transformer } from 'react-konva'
+import { drawMotionFrame } from '../lib/motion'
 import { cssFont, effectiveDir, fontStyleOf } from '../lib/text'
-import { displayText, type Background, type Doc, type ImageLayer, type Layer, type ShapeLayer, type TextLayer } from '../lib/types'
+import { displayText, type Background, type Doc, type FrameMask, type ImageLayer, type Layer, type ShapeLayer, type TextLayer, type VideoLayer } from '../lib/types'
 import { processImage, useImage } from './imaging'
 
 const ACCENT = '#146ef5'
@@ -200,7 +201,7 @@ export default function CanvasStage(p: Props) {
         keepRatio: false,
         enabledAnchors: ['top-left', 'top-center', 'top-right', 'middle-right', 'middle-left', 'bottom-left', 'bottom-center', 'bottom-right'],
       }
-    if (single && single.type === 'image')
+    if (single && (single.type === 'image' || single.type === 'video'))
       return {
         keepRatio: true,
         enabledAnchors: ['top-left', 'top-center', 'top-right', 'middle-right', 'middle-left', 'bottom-left', 'bottom-center', 'bottom-right'],
@@ -234,6 +235,7 @@ export default function CanvasStage(p: Props) {
           const c = common(l)
           if (l.type === 'image') return <ImageNode key={l.id} layer={l} common={c} />
           if (l.type === 'shape') return <ShapeNode key={l.id} layer={l} common={c} />
+          if (l.type === 'video') return <VideoNode key={l.id} layer={l} common={c} />
           return <TextNode key={l.id} layer={l} common={c} fontTick={fontTick} onEdit={() => p.onTextEdit(l.id)} />
         })}
       </KLayer>
@@ -336,6 +338,58 @@ function CompareNode({ src, w, h }: { src: string; w: number; h: number }) {
   return img ? <KImage image={img} width={w} height={h} listening={false} /> : null
 }
 
+function clipFramePath(ctx: Konva.Context, w: number, h: number, frame: FrameMask) {
+  ctx.beginPath()
+  if (frame === 'circle') {
+    const r = Math.min(w, h) / 2
+    ctx.arc(w / 2, h / 2, r, 0, Math.PI * 2, false)
+  } else if (frame === 'rounded' || frame === 'pill') {
+    const r = frame === 'pill' ? Math.min(w, h) / 2 : Math.min(32, w * 0.14, h * 0.14)
+    ctx.moveTo(r, 0)
+    ctx.arcTo(w, 0, w, h, r)
+    ctx.arcTo(w, h, 0, h, r)
+    ctx.arcTo(0, h, 0, 0, r)
+    ctx.arcTo(0, 0, w, 0, r)
+  } else if (frame === 'arch') {
+    const r = w / 2
+    ctx.moveTo(0, h)
+    ctx.lineTo(0, r)
+    ctx.arc(w / 2, r, r, Math.PI, 0, false)
+    ctx.lineTo(w, h)
+  } else if (frame === 'hexagon') {
+    for (let i = 0; i < 6; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 3
+      const px = w / 2 + Math.cos(a) * (w / 2)
+      const py = h / 2 + Math.sin(a) * (h / 2)
+      if (i === 0) ctx.moveTo(px, py)
+      else ctx.lineTo(px, py)
+    }
+  } else if (frame === 'diamond') {
+    ctx.moveTo(w / 2, 0)
+    ctx.lineTo(w, h / 2)
+    ctx.lineTo(w / 2, h)
+    ctx.lineTo(0, h / 2)
+  } else if (frame === 'star') {
+    for (let i = 0; i < 10; i++) {
+      const rad = i % 2 === 0 ? 0.5 : 0.22
+      const a = -Math.PI / 2 + (i * Math.PI) / 5
+      const px = w / 2 + Math.cos(a) * w * rad
+      const py = h / 2 + 0.04 * h + Math.sin(a) * h * rad * 1.05
+      if (i === 0) ctx.moveTo(px, py)
+      else ctx.lineTo(px, py)
+    }
+  } else if (frame === 'heart') {
+    ctx.moveTo(w / 2, h * 0.88)
+    ctx.bezierCurveTo(w * 0.08, h * 0.62, 0, h * 0.25, w * 0.26, h * 0.12)
+    ctx.bezierCurveTo(w * 0.42, h * 0.05, w * 0.5, h * 0.2, w / 2, h * 0.28)
+    ctx.bezierCurveTo(w * 0.5, h * 0.2, w * 0.58, h * 0.05, w * 0.74, h * 0.12)
+    ctx.bezierCurveTo(w, h * 0.25, w * 0.92, h * 0.62, w / 2, h * 0.88)
+  } else {
+    ctx.rect(0, 0, w, h)
+  }
+  ctx.closePath()
+}
+
 function ImageNode({ layer, common }: { layer: ImageLayer; common: CommonProps }) {
   const img = useImage(layer.src)
   const out = useMemo(
@@ -349,7 +403,78 @@ function ImageNode({ layer, common }: { layer: ImageLayer; common: CommonProps }
     const nh = out.height
     return { x: c.l * nw, y: c.t * nh, width: Math.max(1, nw * (1 - c.l - c.r)), height: Math.max(1, nh * (1 - c.t - c.b)) }
   }, [out, layer.crop])
-  return <KImage {...common} image={out} width={layer.width} height={layer.height} crop={crop} cornerRadius={layer.cornerRadius ?? 0} />
+
+  const frame = layer.frame && layer.frame !== 'none' ? layer.frame : null
+  if (!frame) {
+    return <KImage {...common} image={out} width={layer.width} height={layer.height} crop={crop} cornerRadius={layer.cornerRadius ?? 0} />
+  }
+
+  if (frame === 'polaroid') {
+    const pad = Math.max(8, Math.round(layer.width * 0.065))
+    const bot = Math.max(24, Math.round(layer.height * 0.2))
+    const iw = Math.max(10, layer.width - pad * 2)
+    const ih = Math.max(10, layer.height - pad - bot)
+    return (
+      <Group {...common} width={layer.width} height={layer.height}>
+        <Rect width={layer.width} height={layer.height} fill="#ffffff" stroke="#e4e4e7" strokeWidth={1.5} cornerRadius={6} />
+        <KImage image={out} x={pad} y={pad} width={iw} height={ih} crop={crop} />
+      </Group>
+    )
+  }
+
+  return (
+    <Group
+      {...common}
+      width={layer.width}
+      height={layer.height}
+      clipFunc={(ctx) => clipFramePath(ctx, layer.width, layer.height, frame)}
+    >
+      <KImage image={out} width={layer.width} height={layer.height} crop={crop} />
+    </Group>
+  )
+}
+
+function VideoNode({ layer, common }: { layer: VideoLayer; common: CommonProps }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const kImgRef = useRef<Konva.Image | null>(null)
+  const poster = useImage(layer.posterSrc)
+
+  if (!canvasRef.current && typeof document !== 'undefined') {
+    const c = document.createElement('canvas')
+    c.width = 480
+    c.height = 320
+    canvasRef.current = c
+  }
+
+  useEffect(() => {
+    if (!layer.motionSpec) return
+    const spec = layer.motionSpec
+    const playing = layer.playing !== false
+    let raf = 0
+    const t0 = performance.now()
+    const tick = (now: number) => {
+      const c = canvasRef.current
+      if (c) {
+        const ctx = c.getContext('2d')!
+        drawMotionFrame(ctx, spec, c.width, c.height, playing ? (now - t0) / 1000 : 0.8)
+        kImgRef.current?.getLayer()?.batchDraw()
+      }
+      if (playing) raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [layer.motionSpec, layer.playing])
+
+  return (
+    <KImage
+      ref={kImgRef}
+      {...common}
+      image={(layer.motionSpec ? canvasRef.current : poster) ?? undefined}
+      width={layer.width}
+      height={layer.height}
+      cornerRadius={12}
+    />
+  )
 }
 
 function renderAdvancedTextCanvas(layer: TextLayer): HTMLCanvasElement {

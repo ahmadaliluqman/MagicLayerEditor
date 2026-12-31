@@ -1,6 +1,7 @@
 import {
   Copy,
   FileJson,
+  FileText,
   FolderOpen,
   Grid2x2,
   Home,
@@ -20,14 +21,15 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { fetchCloudCatalogTemplates, type CloudTemplateSummary } from '../lib/catalog'
 import { deleteProject, duplicateProject, getProject, listProjects, type SavedProjectMeta } from '../lib/projects'
 import { STUDIO_TEMPLATES, type StudioTemplate } from '../lib/sample'
-import type { Doc } from '../lib/types'
+import { ensureDocPages, uid, type Doc } from '../lib/types'
 import type { InfoPageKind } from './InfoPages'
 import Logo from './Logo'
 
 type Props = {
-  onImage: (file: File) => void
+  onImage: (file: File, forceSplit?: boolean) => void
   onSample: () => void
   onUrduSample: () => void
   onBlank: (w?: number, h?: number, name?: string) => void
@@ -45,6 +47,7 @@ const CANVAS_FORMATS = [
   { label: 'Story / Reel', dims: '1080 × 1920', w: 1080, h: 1920, icon: Smartphone, iconBg: 'bg-rose-50 text-rose-600', hoverBorder: 'hover:border-rose-300 hover:bg-rose-50/25' },
   { label: 'Widescreen', dims: '1280 × 720', w: 1280, h: 720, icon: Monitor, iconBg: 'bg-amber-50 text-amber-600', hoverBorder: 'hover:border-amber-300 hover:bg-amber-50/25' },
   { label: 'Presentation', dims: '1920 × 1080', w: 1920, h: 1080, icon: Maximize2, iconBg: 'bg-sky-50 text-sky-600', hoverBorder: 'hover:border-sky-300 hover:bg-sky-50/25' },
+  { label: 'PDF Document', dims: '1240 × 1754', w: 1240, h: 1754, icon: FileText, iconBg: 'bg-orange-50 text-orange-600', hoverBorder: 'hover:border-orange-300 hover:bg-orange-50/25' },
 ]
 
 export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOpenDoc, onTemplateFile, onNavigate, error }: Props) {
@@ -56,6 +59,7 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
   const [projects, setProjects] = useState<SavedProjectMeta[]>([])
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [tplCat, setTplCat] = useState<'All' | StudioTemplate['category']>('All')
+  const [cloudTemplates, setCloudTemplates] = useState<CloudTemplateSummary[]>([])
   const [openingTpl, setOpeningTpl] = useState<string | null>(null)
   const [customOpen, setCustomOpen] = useState(false)
   const [cw, setCw] = useState('1080')
@@ -67,11 +71,107 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
 
   useEffect(() => {
     refreshProjects()
+    fetchCloudCatalogTemplates(12)
+      .then(setCloudTemplates)
+      .catch(() => setCloudTemplates([]))
   }, [])
 
   const openSaved = async (id: string) => {
     const p = await getProject(id)
-    if (p) onOpenDoc(p.doc)
+    if (p) onOpenDoc(ensureDocPages(p.doc))
+  }
+
+  const openCloudTemplate = (ct: CloudTemplateSummary) => {
+    const w = ct.width || 1080
+    const h = ct.height || 1350
+    const bg = {
+      mode: ct.bgGradientFrom ? ('gradient' as const) : ('color' as const),
+      color: ct.bgColor || '#ffffff',
+      gradient: { from: ct.bgGradientFrom || ct.bgColor || '#0f172a', to: ct.bgGradientTo || ct.accentColor || '#146ef5', angle: 135 },
+      image: null,
+      cleanSrc: '',
+      originalSrc: '',
+    }
+    const headline = {
+      id: uid(),
+      type: 'text' as const,
+      name: ct.headline.slice(0, 24) || 'Headline',
+      text: ct.headline || ct.title,
+      x: Math.round(w * 0.08),
+      y: Math.round(h * 0.16),
+      width: Math.round(w * 0.84),
+      height: Math.round(h * 0.22),
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      fontFamily: ct.rtl ? 'Noto Nastaliq Urdu' : 'Plus Jakarta Sans',
+      fontSize: Math.round(w * 0.075),
+      fontWeight: 700 as const,
+      italic: false,
+      underline: false,
+      fill: '#ffffff',
+      align: ct.rtl ? ('right' as const) : ('left' as const),
+      dir: ct.rtl ? ('rtl' as const) : ('ltr' as const),
+      letterSpacing: 0,
+      lineHeight: 1.2,
+      raster: null,
+    }
+    const sub = {
+      id: uid(),
+      type: 'text' as const,
+      name: 'Subheadline',
+      text: ct.subheadline || 'Edit text, frames, and pages directly inside Strata.',
+      x: Math.round(w * 0.08),
+      y: Math.round(h * 0.4),
+      width: Math.round(w * 0.84),
+      height: Math.round(h * 0.14),
+      rotation: 0,
+      opacity: 0.9,
+      visible: true,
+      locked: false,
+      fontFamily: ct.rtl ? 'Gulzar' : 'Plus Jakarta Sans',
+      fontSize: Math.round(w * 0.032),
+      fontWeight: 400 as const,
+      italic: false,
+      underline: false,
+      fill: '#e2e8f0',
+      align: ct.rtl ? ('right' as const) : ('left' as const),
+      dir: ct.rtl ? ('rtl' as const) : ('ltr' as const),
+      letterSpacing: 0,
+      lineHeight: 1.4,
+      raster: null,
+    }
+    const accent = {
+      id: uid(),
+      type: 'shape' as const,
+      name: 'Accent Bar',
+      shape: 'pill' as const,
+      x: Math.round(w * 0.08),
+      y: Math.round(h * 0.11),
+      width: Math.round(w * 0.18),
+      height: Math.max(12, Math.round(h * 0.015)),
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      fill: ct.accentColor || '#38bdf8',
+      stroke: 'transparent',
+      strokeWidth: 0,
+      cornerRadius: 99,
+    }
+    onOpenDoc(
+      ensureDocPages({
+        id: uid(),
+        updatedAt: Date.now(),
+        width: w,
+        height: h,
+        exportScale: 1,
+        name: ct.title,
+        layers: [accent, headline, sub],
+        background: bg,
+      }),
+    )
   }
 
   const openUrduWorkspace = async () => {
@@ -118,7 +218,7 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
         const f = e.dataTransfer.files?.[0]
         if (!f) return
         if (f.name.endsWith('.json')) onTemplateFile(f)
-        else onImage(f)
+        else onImage(f, rail === 'split')
       }}
     >
       {/* Clean Studio Top Bar */}
@@ -166,7 +266,7 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0]
-          if (f) onImage(f)
+          if (f) onImage(f, rail === 'split')
           e.target.value = ''
         }}
       />
@@ -248,7 +348,9 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
                         {rail === 'split' ? 'Separate an image into editable layers' : 'What will you design today?'}
                       </h1>
                       <p className="mt-1 text-[13px] text-slate-600">
-                        Upload any poster or photo to separate text and subjects, or start directly on a blank canvas.
+                        {rail === 'split'
+                          ? 'Upload a flat poster or graphic to automatically separate text, logos, and background layers.'
+                          : 'Edit any photo directly, build multi-page PDFs & graphics, or optionally extract editable layers.'}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -289,10 +391,12 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
                       </span>
                       <div className="min-w-0">
                         <div className="text-[14px] font-semibold text-slate-900">
-                          {drag ? 'Drop image to separate layers' : 'Start from your image'}
+                          {drag ? 'Drop image to open' : rail === 'split' ? 'Upload image to split layers' : 'Start from your image'}
                         </div>
                         <div className="mt-0.5 text-[12px] text-slate-500">
-                          Separate text, objects, logos & backdrop · PNG, JPG, WebP
+                          {rail === 'split'
+                            ? 'Extract text, subjects & clean backdrop · PNG, JPG, WebP'
+                            : 'Edit intact photo or optionally split layers · PNG, JPG, WebP'}
                         </div>
                       </div>
                     </button>
@@ -461,7 +565,8 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
                           <button type="button" onClick={() => openSaved(p.id)} className="min-w-0 flex-1 text-left">
                             <div className="truncate text-[13px] font-semibold text-slate-900">{p.name}</div>
                             <div className="font-mono-num text-[11px] text-slate-500">
-                              {p.width}×{p.height} · {p.layerCount} layers
+                              {p.width}×{p.height}
+                              {p.pageCount && p.pageCount > 1 ? ` · ${p.pageCount} pages` : ''} · {p.layerCount} layers
                             </div>
                           </button>
                           <div className="flex items-center gap-0.5">
@@ -509,7 +614,8 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
                           <div className="min-w-0">
                             <div className="truncate text-[13px] font-semibold text-slate-900">{p.name}</div>
                             <div className="font-mono-num text-[11px] text-slate-500">
-                              {p.width}×{p.height} · {p.layerCount} layers
+                              {p.width}×{p.height}
+                              {p.pageCount && p.pageCount > 1 ? ` · ${p.pageCount} pages` : ''} · {p.layerCount} layers
                             </div>
                           </div>
                         </button>
@@ -568,6 +674,38 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
                 </div>
 
                 <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  {cloudTemplates.map((ct) => (
+                    <button
+                      key={`cloud-${ct.id}`}
+                      type="button"
+                      onClick={() => openCloudTemplate(ct)}
+                      className="group overflow-hidden rounded-xl border border-slate-200 bg-white text-left transition-colors hover:border-[#146ef5]"
+                    >
+                      <div
+                        className="flex h-36 w-full flex-col justify-between p-4 text-white"
+                        style={{
+                          background: ct.bgGradientFrom
+                            ? `linear-gradient(135deg, ${ct.bgGradientFrom}, ${ct.bgGradientTo || ct.accentColor})`
+                            : ct.bgColor || '#0f172a',
+                        }}
+                      >
+                        <span className="h-2 w-10 rounded-full" style={{ backgroundColor: ct.accentColor }} />
+                        <div dir={ct.rtl ? 'rtl' : 'ltr'}>
+                          <div className="line-clamp-2 text-[15px] font-bold leading-tight">{ct.headline}</div>
+                          <div className="mt-1 line-clamp-1 text-[11px] opacity-80">{ct.subheadline}</div>
+                        </div>
+                      </div>
+                      <div className="px-3 py-2.5">
+                        <div className="truncate text-[12px] font-semibold text-slate-900">{ct.title}</div>
+                        <div className="mt-0.5 flex items-center justify-between text-[11px] text-slate-500">
+                          <span>{ct.category} · Cloud</span>
+                          <span className="font-mono-num">
+                            {ct.width}×{ct.height}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  ))}
                   {filteredTemplates.map((t) => (
                     <button
                       key={t.id}
@@ -576,7 +714,7 @@ export default function Landing({ onImage, onSample, onUrduSample, onBlank, onOp
                       onClick={async () => {
                         setOpeningTpl(t.id)
                         try {
-                          onOpenDoc(await t.buildDoc())
+                          onOpenDoc(ensureDocPages(await t.buildDoc()))
                         } finally {
                           setOpeningTpl(null)
                         }

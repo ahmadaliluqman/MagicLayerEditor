@@ -6,6 +6,11 @@ import {
   handleFonts,
   handleGenerateElement,
   handleLayout,
+  handleMagicDesign,
+  handleMagicEdit,
+  handleMagicMedia,
+  handleMagicSwitch,
+  handleMagicWrite,
   handleSmartCrop,
   isAiConfigured,
 } from './api/_lib/ai.js'
@@ -43,6 +48,31 @@ app.post('/api/ai/smart-crop', async (req, res) => {
 
 app.post('/api/ai/generate-element', async (req, res) => {
   const out = await handleGenerateElement(req.body ?? {})
+  res.status(out.status).json(out.body)
+})
+
+app.post('/api/ai/magic-write', async (req, res) => {
+  const out = await handleMagicWrite(req.body ?? {})
+  res.status(out.status).json(out.body)
+})
+
+app.post('/api/ai/magic-switch', async (req, res) => {
+  const out = await handleMagicSwitch(req.body ?? {})
+  res.status(out.status).json(out.body)
+})
+
+app.post('/api/ai/magic-design', async (req, res) => {
+  const out = await handleMagicDesign(req.body ?? {})
+  res.status(out.status).json(out.body)
+})
+
+app.post('/api/ai/magic-media', async (req, res) => {
+  const out = await handleMagicMedia(req.body ?? {})
+  res.status(out.status).json(out.body)
+})
+
+app.post('/api/ai/magic-edit', async (req, res) => {
+  const out = await handleMagicEdit(req.body ?? {})
   res.status(out.status).json(out.body)
 })
 
